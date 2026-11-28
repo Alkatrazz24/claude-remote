@@ -1,5 +1,5 @@
 """Accès SSH aux machines, depuis le nœud de contact : la clé de l'app, la pose de cette clé avec le mot de
-passe de la machine (une seule fois), et le test de connexion.
+passe de la machine (une seule fois), le test de connexion et le terminal de secours.
 
 - La clé de l'app (`cle_ssh`, ed25519) est créée au premier lancement à côté de la base. Toutes les
   commandes `ssh` de l'app l'utilisent, en plus des clés habituelles du compte.
@@ -15,9 +15,10 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import asyncssh
 
@@ -150,6 +151,55 @@ async def _cle_hote(
     return cle
 
 
+@contextlib.contextmanager
+def _erreurs(refus: str) -> Iterator[None]:
+    """Traduit les erreurs de connexion en `AccesError` lisibles."""
+    try:
+        yield
+    except AccesError:
+        raise
+    except asyncssh.PermissionDenied as exc:
+        raise AccesError(refus) from exc
+    except TimeoutError as exc:
+        raise AccesError("pas de réponse de la machine") from exc
+    except (OSError, asyncssh.Error) as exc:
+        raise AccesError(f"connexion impossible : {exc}") from exc
+
+
+@contextlib.asynccontextmanager
+async def _connecter(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None, **auth: Any
+) -> AsyncIterator[asyncssh.SSHClientConnection]:
+    """Connexion à la machine, par son rebond s'il y en a un (joint avec la clé de l'app), clés d'hôte vérifiées.
+    `auth` : comment s'authentifier sur la machine elle-même (mot de passe ou clé)."""
+    if not machine.ssh_target:
+        raise AccesError("pas de cible SSH")
+    known_hosts = known_hosts or Path.home() / ".ssh" / "known_hosts"
+    user, hote, port = decouper(machine.ssh_target)
+    tunnel: asyncssh.SSHClientConnection | None = None
+    try:
+        if via:
+            vuser, vhote, vport = decouper(via)
+            vcle = await _cle_hote(vhote, vport, None, known_hosts)
+            tunnel = await asyncssh.connect(
+                vhote, vport, username=vuser, client_keys=[str(cle)], known_hosts=([vcle], [], []), agent_path=None
+            )
+        hcle = await _cle_hote(hote, port, tunnel, known_hosts)
+        async with asyncssh.connect(
+            hote,
+            port,
+            tunnel=tunnel if tunnel is not None else (),
+            username=user,
+            agent_path=None,
+            known_hosts=([hcle], [], []),
+            **auth,
+        ) as conn:
+            yield conn
+    finally:
+        if tunnel is not None:
+            tunnel.close()
+
+
 async def poser_cle(
     machine: Machine,
     via: str | None,
@@ -160,43 +210,32 @@ async def poser_cle(
 ) -> None:
     """Ajoute la clé publique de l'app sur la machine, en se connectant une fois avec son mot de passe.
     Le rebond, lui, doit déjà accepter la clé de l'app (on pose la clé du serveur avant celle de ses nœuds)."""
-    if not machine.ssh_target:
-        raise AccesError("pas de cible SSH")
-    known_hosts = known_hosts or Path.home() / ".ssh" / "known_hosts"
-    user, hote, port = decouper(machine.ssh_target)
-    tunnel: asyncssh.SSHClientConnection | None = None
-    try:
-        async with asyncio.timeout(secondes):
-            if via:
-                vuser, vhote, vport = decouper(via)
-                vcle = await _cle_hote(vhote, vport, None, known_hosts)
-                tunnel = await asyncssh.connect(
-                    vhote, vport, username=vuser, client_keys=[str(cle)], known_hosts=([vcle], [], []),
-                    agent_path=None,
-                )  # fmt: skip
-            hcle = await _cle_hote(hote, port, tunnel, known_hosts)
-            async with asyncssh.connect(
-                hote,
-                port,
-                tunnel=tunnel if tunnel is not None else (),
-                username=user,
-                password=password,
-                client_keys=None,
-                agent_path=None,
-                known_hosts=([hcle], [], []),
-                preferred_auth=["password", "keyboard-interactive"],
-            ) as conn:
-                r = await conn.run(POSE_CLE, input=cle_publique(cle) + "\n", check=False)
-                if r.exit_status != 0:
-                    raise AccesError(f"la clé n'a pas pu être ajoutée : {str(r.stderr or '').strip() or r.exit_status}")
-    except AccesError:
-        raise
-    except asyncssh.PermissionDenied as exc:
-        raise AccesError("mot de passe refusé" + (" (ou clé de l'app refusée par le rebond)" if via else "")) from exc
-    except TimeoutError as exc:
-        raise AccesError("pas de réponse de la machine") from exc
-    except (OSError, asyncssh.Error) as exc:
-        raise AccesError(f"connexion impossible : {exc}") from exc
-    finally:
-        if tunnel is not None:
-            tunnel.close()
+    refus = "mot de passe refusé" + (" (ou clé de l'app refusée par le rebond)" if via else "")
+    auth = {"password": password, "client_keys": None, "preferred_auth": ["password", "keyboard-interactive"]}
+    with _erreurs(refus):
+        async with asyncio.timeout(secondes), _connecter(machine, via, cle, known_hosts, **auth) as conn:
+            r = await conn.run(POSE_CLE, input=cle_publique(cle) + "\n", check=False)
+            if r.exit_status != 0:
+                raise AccesError(f"la clé n'a pas pu être ajoutée : {str(r.stderr or '').strip() or r.exit_status}")
+
+
+@contextlib.asynccontextmanager
+async def terminal(
+    machine: Machine,
+    via: str | None,
+    cle: Path,
+    known_hosts: Path | None = None,
+    taille: tuple[int, int] = (80, 24),
+    secondes: float = 20,
+) -> AsyncIterator[asyncssh.SSHClientProcess[str]]:
+    """Un shell interactif sur la machine (terminal de secours), avec la clé de l'app. `taille` : (colonnes, lignes)."""
+    async with contextlib.AsyncExitStack() as pile:
+        with _erreurs("clé de l'app refusée : pose d'abord la clé sur cette machine"):
+            async with asyncio.timeout(secondes):
+                auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
+                conn = await pile.enter_async_context(_connecter(machine, via, cle, known_hosts, **auth))
+                proc = await conn.create_process(
+                    term_type="xterm-256color", term_size=taille, stderr=asyncssh.STDOUT, encoding="utf-8"
+                )
+        pile.callback(proc.close)
+        yield proc

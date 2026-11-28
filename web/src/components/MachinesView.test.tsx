@@ -58,4 +58,8 @@ test("ajouter un nœud rattaché à son serveur, puis poser la clé et voir le t
   await userEvent.click(within(keyForm).getByRole("button", { name: "Poser la clé" }));
   expect(key).toHaveBeenCalledWith("gpu-1", "secret");
   expect(await screen.findByText(/clé posée · joignable · claude-remote 0.1.0 · Claude Code 2.1.400/)).toBeInTheDocument();
+
+  // Terminal de secours : pour les machines jointes par SSH, pas pour le poste.
+  expect(screen.getByRole("link", { name: "Terminal de gpu-1" })).toHaveAttribute("href", "#/terminal/gpu-1");
+  expect(screen.queryByRole("link", { name: "Terminal de poste" })).toBeNull();
 });

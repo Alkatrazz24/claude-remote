@@ -7,6 +7,7 @@ reçue dans un `sh` dont le dossier personnel est temporaire.
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -14,6 +15,9 @@ from pathlib import Path
 import asyncssh
 import httpx
 import pytest
+from fond import Fond
+from websockets.asyncio.client import connect as ws_connect
+from websockets.exceptions import ConnectionClosed
 
 from claude_remote.acces import (
     Acces,
@@ -24,6 +28,7 @@ from claude_remote.acces import (
     poser_cle,
     rebond,
     ssh_app,
+    terminal,
     verifier,
 )
 from claude_remote.app import create_app
@@ -50,6 +55,11 @@ else:
 
 
 class _Serveur(asyncssh.SSHServer):
+    """Accepte le mot de passe, et les clés listées dans le `authorized_keys` de la maison temporaire."""
+
+    def __init__(self, maison: Path) -> None:
+        self.maison = maison
+
     def begin_auth(self, username: str) -> bool:
         return True
 
@@ -59,9 +69,33 @@ class _Serveur(asyncssh.SSHServer):
     def validate_password(self, username: str, password: str) -> bool:
         return password == MOT_DE_PASSE
 
+    def public_key_auth_supported(self) -> bool:
+        return True
+
+    def validate_public_key(self, username: str, key: asyncssh.SSHKey) -> bool:
+        autorisees = self.maison / ".ssh" / "authorized_keys"
+        if not autorisees.is_file():
+            return False
+        pub = key.export_public_key("openssh").decode().split()[1]
+        return any(pub in ligne for ligne in autorisees.read_text().splitlines())
+
 
 def _executer(maison: Path):  # type: ignore[no-untyped-def]
     async def processus(p: asyncssh.SSHServerProcess) -> None:  # type: ignore[type-arg]
+        if p.command is None:  # un shell interactif : le terminal de secours
+            cols, rows, *_ = p.get_terminal_size()
+            p.stdout.write(f"bienvenue {p.get_terminal_type()} {cols}x{rows}\r\n")
+            while True:
+                try:
+                    ligne = (await p.stdin.readline()).strip()
+                except asyncssh.TerminalSizeChanged:
+                    continue  # la nouvelle taille se lit avec get_terminal_size
+                if ligne in ("", "exit"):
+                    break
+                cols, rows, *_ = p.get_terminal_size()
+                p.stdout.write(f"recu {ligne} {cols}x{rows}\r\n")
+            p.exit(0)
+            return
         entree = await p.stdin.read()
         proc = await asyncio.create_subprocess_exec(
             "sh",
@@ -86,7 +120,12 @@ async def sshd(tmp_path: Path) -> AsyncIterator[tuple[int, Path]]:
     maison.mkdir()
     cle_hote = asyncssh.generate_private_key("ssh-ed25519")
     serveur = await asyncssh.listen(
-        "127.0.0.1", 0, server_factory=_Serveur, server_host_keys=[cle_hote], process_factory=_executer(maison)
+        "127.0.0.1",
+        0,
+        server_factory=lambda: _Serveur(maison),
+        server_host_keys=[cle_hote],
+        process_factory=_executer(maison),
+        line_editor=False,
     )
     port = serveur.sockets[0].getsockname()[1]
     yield port, maison
@@ -211,3 +250,59 @@ async def test_api_cle_machine_injoignable(api: tuple[httpx.AsyncClient, Store])
     )
     r = await c.post("/api/machines/s01/cle", json={"password": "x"})
     assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]
+
+
+async def _lire_jusqu_a(ws, attendu: str) -> str:  # type: ignore[no-untyped-def]
+    vu = ""
+    while attendu not in vu:
+        vu += await asyncio.wait_for(ws.recv(), 5)
+    return vu
+
+
+async def test_terminal(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    port, _ = sshd
+    cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+
+    with pytest.raises(AccesError, match="pose d'abord la clé"):
+        async with terminal(m, None, cle, known):
+            pass
+
+    await poser_cle(m, None, MOT_DE_PASSE, cle, known)
+    async with terminal(m, None, cle, known, (100, 30)) as proc:
+        assert "bienvenue xterm-256color 100x30" in await proc.stdout.readline()
+        proc.change_terminal_size(120, 40)
+        proc.stdin.write("ls\n")
+        assert "recu ls 120x40" in await proc.stdout.readline()
+
+
+async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    port, _ = sshd
+    cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    s01 = Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    store.add_machine(s01)
+    await poser_cle(s01, None, MOT_DE_PASSE, cle, known)
+    acces = Acces(ssh=["ssh"], cle=cle, known_hosts=known)
+    fond = Fond(create_app(SessionManager(store, lambda _m: FakeRunner()), token="secret", acces=acces))
+    base = fond.url.replace("http", "ws") + "/ws/terminal"
+    try:
+        async with ws_connect(f"{base}/s01?t=secret&cols=90&rows=20") as ws:
+            assert "90x20" in await _lire_jusqu_a(ws, "bienvenue")
+            await ws.send(json.dumps({"type": "resize", "cols": 132, "rows": 43}))
+            await ws.send(json.dumps({"type": "input", "data": "uptime\n"}))
+            assert "recu uptime 132x43" in await _lire_jusqu_a(ws, "132x43")
+            await ws.send(json.dumps({"type": "input", "data": "exit\n"}))
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 1000
+
+        for chemin, code in (("s01?t=faux", 4401), ("zz?t=secret", 4404), ("poste?t=secret", 4409)):
+            async with ws_connect(f"{base}/{chemin}") as ws:
+                with pytest.raises(ConnectionClosed):
+                    await asyncio.wait_for(ws.recv(), 5)
+            assert ws.close_code == code, chemin
+    finally:
+        fond.stop()

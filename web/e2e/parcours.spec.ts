@@ -15,7 +15,6 @@ test("démarrer la session principale et voir Claude répondre", async ({ page }
   await expect(page.getByRole("list", { name: "Démarrage" })).toBeVisible();
 
   await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
-  await expect(page.getByText("Claude travaille sur main…")).toBeVisible();
   await expect(page.getByText("cat /proc/mdstat")).toBeVisible();
   await expect(page.getByText("md0 est sain")).toBeVisible();
   await expect(page.locator(".head .pill")).toHaveText("attend ton message");
@@ -23,6 +22,9 @@ test("démarrer la session principale et voir Claude répondre", async ({ page }
   // Un second message reprend la même session.
   await page.getByLabel(/Message à/).fill("Et le dossier ?");
   await page.getByRole("button", { name: "Envoyer" }).click();
+  // La session est déjà ouverte : l'indicateur se voit pendant tout le tour (le premier tour, lui, peut finir
+  // pendant la séquence de démarrage).
+  await expect(page.getByText("Claude travaille sur main…")).toBeVisible();
   await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
 });
 

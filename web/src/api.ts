@@ -86,3 +86,12 @@ export function wsUrl(): string {
   const token = getToken();
   return `${proto}//${location.host}${BASE}/ws${token ? `?t=${encodeURIComponent(token)}` : ""}`;
 }
+
+/** Canal du terminal de secours d'une machine, à la taille donnée (colonnes × lignes). */
+export function terminalUrl(machineId: string, cols: number, rows: number): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const q = new URLSearchParams({ cols: String(cols), rows: String(rows) });
+  const token = getToken();
+  if (token) q.set("t", token);
+  return `${proto}//${location.host}${BASE}/ws/terminal/${encodeURIComponent(machineId)}?${q}`;
+}

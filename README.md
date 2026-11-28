@@ -82,6 +82,11 @@ uv run claude-remote serve --contact poste --ssh "ssh -i ~/.ssh/ma_cle" \
 Sous Windows (PowerShell), une commande par ligne, `npm.cmd` si les scripts sont bloqués, et le chemin de
 la clé écrit tel quel (`--ssh "ssh -i $HOME\.ssh\ma_cle"`).
 
+Plutôt que `--relay`, tu peux tout faire depuis le navigateur, écran **Machines** : ajouter un serveur ou
+un nœud, **poser la clé** de l'app avec le mot de passe de la machine (une seule fois, jamais gardé),
+**tester** la connexion, et ouvrir un **terminal** de secours sur la machine (un shell par SSH, avec la
+clé de l'app ; le garde-fou de Claude ne s'y applique pas).
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 

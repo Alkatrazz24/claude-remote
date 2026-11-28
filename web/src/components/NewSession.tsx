@@ -86,6 +86,9 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
             : "Rattachement à la session principale",
       "Envoi du premier message",
     ];
+    // Sur l'écran par défaut, la session principale annoncée en direct ferait basculer l'écran en pleine
+    // séquence de démarrage : on se fixe sur « Nouvelle session » jusqu'à ce que la session soit prête.
+    if (location.hash.replace(/^#\/?/, "") !== "nouvelle") location.hash = "#/nouvelle";
     const delay = reducedMotion ? 60 : 380;
     setSteps(labels.map((label, i) => ({ label, state: i === 0 ? "cur" : "" })));
     const request = api.create({

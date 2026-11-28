@@ -197,6 +197,9 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                           <button className="btn small" type="button" onClick={() => setKeyFor(keyFor === m.id ? null : m.id)}>
                             Poser la clé
                           </button>
+                          <a className="btn small" href={`#/terminal/${m.id}`} aria-label={`Terminal de ${m.name}`}>
+                            Terminal
+                          </a>
                         </>
                       )}
                       <a className="btn small" href="#/nouvelle">
