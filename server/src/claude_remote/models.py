@@ -69,6 +69,7 @@ class Machine(BaseModel):
     kind: MachineKind | None = None  # serveur ou nœud (relais) ; vide pour le nœud de contact
     parent_id: str | None = None  # le serveur d'un nœud : le nœud se joint en rebond par lui
     claude_code_version: str | None = None
+    claude_connecte: bool | None = None  # Claude Code connecté sur la machine (dernier test) ; None si inconnu
     last_seen: str | None = None
 
 
@@ -124,6 +125,10 @@ class MachineCheck(BaseModel):
     ok: bool
     claude_remote: str | None = None
     claude_code: str | None = None
+    # `claude auth status` : connecté ou non (None si Claude Code manque ou ne sait pas le dire), et comment
+    # (« abonnement », « clé d'API »…). Rien d'autre n'en est gardé : ni adresse, ni organisation, ni jeton.
+    claude_connecte: bool | None = None
+    claude_methode: str | None = None
     erreur: str | None = None
 
 

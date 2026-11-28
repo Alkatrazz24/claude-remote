@@ -3,6 +3,7 @@ import type {
   Atelier,
   AtelierGenre,
   Machine,
+  TerminalAction,
   MachineCheck,
   MachineCreate,
   Reglages,
@@ -116,10 +117,12 @@ export function wsUrl(): string {
   return `${proto}//${location.host}${BASE}/ws${token ? `?t=${encodeURIComponent(token)}` : ""}`;
 }
 
-/** Canal du terminal de secours d'une machine, à la taille donnée (colonnes × lignes). */
-export function terminalUrl(machineId: string, cols: number, rows: number): string {
+/** Canal du terminal de secours d'une machine, à la taille donnée (colonnes × lignes) ; avec `action`, la
+ * connexion de Claude Code ou son installation à la place du shell (possible aussi sur le nœud de contact). */
+export function terminalUrl(machineId: string, cols: number, rows: number, action?: TerminalAction): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams({ cols: String(cols), rows: String(rows) });
+  if (action) q.set("action", action);
   const token = getToken();
   if (token) q.set("t", token);
   return `${proto}//${location.host}${BASE}/ws/terminal/${encodeURIComponent(machineId)}?${q}`;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { terminalUrl } from "../api";
-import { installCommand } from "../labels";
+import { claudeState, installCommand } from "../labels";
 import { closeMessage } from "./TerminalView";
 
 describe("terminal de secours", () => {
@@ -22,5 +22,22 @@ describe("terminal de secours", () => {
     expect(installCommand()).toContain("installer.sh | $s bash -s -- --relais\r");
     expect(installCommand()).toContain('[ "$(id -u)" = 0 ] || s=sudo');
     expect(installCommand(true)).toContain("--relais --conteneur\r");
+  });
+
+  it("lance la connexion de Claude Code à la place du shell", () => {
+    const url = new URL(terminalUrl("poste", 80, 24, "connexion"));
+    expect(url.searchParams.get("action")).toBe("connexion");
+    expect(new URL(terminalUrl("s01", 80, 24)).searchParams.has("action")).toBe(false);
+  });
+
+  it("dit où en est Claude Code après l'action", () => {
+    const base = { ok: true, claude_remote: "x", claude_code: "2.1.400", erreur: null };
+    expect(claudeState({ ...base, claude_connecte: true, claude_methode: "abonnement" })).toEqual({
+      ok: true,
+      text: "Claude Code 2.1.400 est connecté (abonnement).",
+    });
+    expect(claudeState({ ...base, claude_connecte: false })).toMatchObject({ ok: false, aConnecter: true });
+    expect(claudeState({ ...base, claude_code: null }).text).toMatch(/pas installé/);
+    expect(claudeState({ ok: false, claude_remote: null, claude_code: null, erreur: "pas de réponse" }).text).toBe("pas de réponse");
   });
 });

@@ -401,8 +401,9 @@ class ClaudeRunner:
                     detail = "; ".join(msg.errors or []) or msg.result or msg.subtype
                     if CONNEXION_PERDUE.search(detail):
                         raise RunnerError(
-                            "Claude Code n'est pas connecté sur cette machine, ou sa connexion a expiré : lance "
-                            f"« claude » puis « /login », une fois, avec ton abonnement. ({detail})"
+                            "Claude Code n'est pas connecté sur cette machine, ou sa connexion a expiré : écran "
+                            "Machines, bouton « Se connecter », avec ton abonnement (ou « claude » puis « /login » "
+                            f"dans un terminal). ({detail})"
                         )
                     raise RunnerError(f"Claude Code a échoué : {detail}")
         return sdk_id

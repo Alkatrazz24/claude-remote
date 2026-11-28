@@ -37,6 +37,7 @@ CREATE TABLE IF NOT EXISTS machines (
     kind TEXT,
     parent_id TEXT,
     claude_code_version TEXT,
+    claude_connecte INTEGER,
     last_seen TEXT
 );
 CREATE TABLE IF NOT EXISTS sessions (
@@ -104,6 +105,8 @@ class Store:
         for col in ("ssh_via", "kind", "parent_id"):  # base créée avant les rebonds et les types de machines
             if col not in cols:
                 self._db.execute(f"ALTER TABLE machines ADD COLUMN {col} TEXT")
+        if "claude_connecte" not in cols:  # base créée avant l'état de connexion de Claude Code
+            self._db.execute("ALTER TABLE machines ADD COLUMN claude_connecte INTEGER")
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -134,12 +137,14 @@ class Store:
                 "UPDATE machines SET ssh_target = ?, ssh_via = ? WHERE id = ?", (ssh_target, ssh_via, machine_id)
             )
 
-    def set_machine_seen(self, machine_id: str, claude_code_version: str | None) -> None:
-        """Après un test de connexion réussi : version de Claude Code et date de dernière vue."""
+    def set_machine_seen(
+        self, machine_id: str, claude_code_version: str | None, claude_connecte: bool | None = None
+    ) -> None:
+        """Après un test de connexion réussi : version de Claude Code, sa connexion et date de dernière vue."""
         with self._lock, self._db:
             self._db.execute(
-                "UPDATE machines SET claude_code_version = ?, last_seen = ? WHERE id = ?",
-                (claude_code_version, now(), machine_id),
+                "UPDATE machines SET claude_code_version = ?, claude_connecte = ?, last_seen = ? WHERE id = ?",
+                (claude_code_version, claude_connecte, now(), machine_id),
             )
 
     def delete_machine(self, machine_id: str) -> None:
@@ -322,6 +327,7 @@ def _machine(r: sqlite3.Row) -> Machine:
         kind=MachineKind(r["kind"]) if r["kind"] else None,
         parent_id=r["parent_id"],
         claude_code_version=r["claude_code_version"],
+        claude_connecte=None if r["claude_connecte"] is None else bool(r["claude_connecte"]),
         last_seen=r["last_seen"],
     )
 

@@ -20,6 +20,7 @@ from . import __version__
 from .acces import (
     Acces,
     AccesError,
+    CanalSsh,
     commande_installation,
     consigne_atelier,
     dossier_personnel,
@@ -33,6 +34,7 @@ from .acces import (
     terminal,
     verifier,
 )
+from .etat_claude import AccesLocalError, Action, Canal, commande_locale, commande_ssh, etat_local, lancer_local
 from .manager import SessionError, SessionManager
 from .models import (
     NOM_ATELIER,
@@ -139,14 +141,16 @@ def create_app(
 
     @app.post("/api/machines/{machine_id}/test", dependencies=api)
     async def test_machine(machine_id: str) -> MachineCheck:
-        m, a = _machine(machine_id), _acces()
-        if m.role is MachineRole.CONTACT:
-            return MachineCheck(ok=True, claude_remote=__version__, claude_code=m.claude_code_version)
-        r = await verifier(a.ssh, m, rebond(m, store.get_machine))
+        m = _machine(machine_id)
+        if m.role is MachineRole.CONTACT:  # cette machine : Claude Code se regarde en local
+            r = await etat_local(__version__)
+            store.set_machine_seen(m.id, r.claude_code, r.claude_connecte)
+            return r
+        r = await verifier(_acces().ssh, m, rebond(m, store.get_machine))
         if r.ok:
             # La version n'est gardée que si claude-remote est là aussi : c'est elle qui dit « machine prête »
             # (et cache le bouton Installer), même quand Claude Code était installé avant.
-            store.set_machine_seen(m.id, r.claude_code if r.claude_remote else None)
+            store.set_machine_seen(m.id, r.claude_code if r.claude_remote else None, r.claude_connecte)
         return r
 
     @app.post("/api/machines/{machine_id}/cle", status_code=204, dependencies=api)
@@ -307,15 +311,16 @@ def create_app(
         finally:
             manager.bus.unsubscribe(queue)
 
-    def _refus_ssh(t: str | None, machine_id: str) -> tuple[int, str] | None:
-        """Pourquoi un canal SSH vers cette machine est refusé, ou None."""
+    def _refus_ssh(t: str | None, machine_id: str, local: bool = False) -> tuple[int, str] | None:
+        """Pourquoi un canal SSH vers cette machine est refusé, ou None. `local` : l'action peut aussi tourner
+        sur le nœud de contact lui-même (installer Claude Code, s'y connecter), jamais un shell libre."""
         m = store.get_machine(machine_id)
         if not check(t):
             return (4401, "mot de passe manquant ou incorrect")
         if m is None:
             return (4404, f"machine inconnue : {machine_id}")
         if m.role is MachineRole.CONTACT:
-            return (4409, "le nœud de contact n'est pas joint par SSH")
+            return None if local else (4409, "le nœud de contact n'est pas joint par SSH")
         if acces is None:
             return (4503, "accès SSH non configuré sur ce serveur")
         return None
@@ -355,6 +360,45 @@ def create_app(
             else:
                 await ws.close(code=4500, reason=f"l'installation a échoué (code {statut})")
 
+    async def _pont(ws: WebSocket, canal: Canal) -> None:
+        """Relie le terminal du navigateur au programme, jusqu'à ce que l'un des deux s'arrête."""
+
+        async def descendre() -> None:  # machine → navigateur
+            while data := await canal.lire():
+                await ws.send_text(data)
+
+        async def monter() -> None:  # navigateur → machine
+            while True:
+                msg = json.loads(await ws.receive_text())
+                if msg.get("type") == "input" and isinstance(msg.get("data"), str):
+                    canal.ecrire(msg["data"])
+                elif msg.get("type") == "resize":
+                    canal.taille(int(msg["cols"]), int(msg["rows"]))
+
+        taches = [asyncio.create_task(descendre()), asyncio.create_task(monter())]
+        done, pending = await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
+        for tache in pending:
+            tache.cancel()
+        for tache in done:
+            # Navigateur parti, message mal formé ou connexion SSH coupée : on ferme simplement.
+            fin = (WebSocketDisconnect, ValueError, LookupError, TypeError, OSError, asyncssh.Error)
+            with contextlib.suppress(*fin):
+                tache.result()
+
+    async def _fin_action(ws: WebSocket, canal: Canal, action: Action) -> None:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(5):
+                code = await canal.attendre()
+                with contextlib.suppress(RuntimeError):
+                    if code == 0:
+                        await ws.close(code=1000, reason="terminé")
+                    else:
+                        quoi = "la connexion" if action is Action.CONNEXION else "l'installation"
+                        await ws.close(code=4500, reason=f"{quoi} n'a pas abouti (code {code})")
+                return
+        with contextlib.suppress(RuntimeError):
+            await ws.close(code=1000, reason="session terminée")
+
     @app.websocket("/ws/terminal/{machine_id}")
     async def terminal_ssh(
         ws: WebSocket,
@@ -362,43 +406,39 @@ def create_app(
         t: Annotated[str | None, Query()] = None,
         cols: Annotated[int, Query(ge=10, le=500)] = 80,
         rows: Annotated[int, Query(ge=4, le=200)] = 24,
+        action: Action | None = None,
     ) -> None:
-        """Terminal de secours : un shell sur la machine, par SSH avec la clé de l'app.
-        Le navigateur envoie `{"type": "input", "data": …}` ou `{"type": "resize", "cols": …, "rows": …}` ;
-        il reçoit la sortie du terminal en texte. Une erreur ferme le canal avec un code 4xxx et son motif."""
+        """Terminal de secours : un shell sur la machine, par SSH avec la clé de l'app ; ou, avec `action`,
+        `claude auth login` (connexion avec l'abonnement) ou l'installateur de Claude Code, y compris sur le
+        nœud de contact, en local. Le navigateur envoie `{"type": "input", "data": …}` ou
+        `{"type": "resize", "cols": …, "rows": …}` ; il reçoit la sortie du terminal en texte. Une erreur ferme
+        le canal avec un code 4xxx et son motif ; une action finie, avec 1000 si elle a réussi, 4500 sinon."""
         await ws.accept()  # accepté d'abord, pour que le motif d'un refus arrive au navigateur
-        refus = _refus_ssh(t, machine_id)
+        refus = _refus_ssh(t, machine_id, local=action is not None)
         m = store.get_machine(machine_id)
-        if refus is not None or m is None or acces is None:
+        if refus is not None or m is None:
             code, motif = refus or (4500, "erreur")
             await ws.close(code=code, reason=motif)
             return
         try:
-            async with terminal(m, rebond(m, store.get_machine), acces.cle, acces.known_hosts, (cols, rows)) as proc:
-
-                async def descendre() -> None:  # machine → navigateur
-                    while data := await proc.stdout.read(4096):
-                        await ws.send_text(data)
-
-                async def monter() -> None:  # navigateur → machine
-                    while True:
-                        msg = json.loads(await ws.receive_text())
-                        if msg.get("type") == "input" and isinstance(msg.get("data"), str):
-                            proc.stdin.write(msg["data"])
-                        elif msg.get("type") == "resize":
-                            proc.change_terminal_size(int(msg["cols"]), int(msg["rows"]))
-
-                taches = [asyncio.create_task(descendre()), asyncio.create_task(monter())]
-                done, pending = await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
-                for tache in pending:
-                    tache.cancel()
-                for tache in done:
-                    # Navigateur parti, message mal formé ou connexion SSH coupée : on ferme simplement.
-                    fin = (WebSocketDisconnect, ValueError, LookupError, TypeError, OSError, asyncssh.Error)
-                    with contextlib.suppress(*fin):
-                        tache.result()
-        except AccesError as exc:
-            await ws.close(code=4502, reason=str(exc).encode()[:120].decode(errors="ignore"))  # 123 octets au plus
+            if m.role is MachineRole.CONTACT and action is not None:
+                async with lancer_local(commande_locale(action), (cols, rows)) as canal:
+                    await _pont(ws, canal)
+                    await _fin_action(ws, canal, action)
+                return
+            assert acces is not None  # vérifié par _refus_ssh
+            commande = commande_ssh(action) if action is not None else None
+            async with terminal(
+                m, rebond(m, store.get_machine), acces.cle, acces.known_hosts, (cols, rows), commande=commande
+            ) as proc:
+                canal_ssh = CanalSsh(proc)
+                await _pont(ws, canal_ssh)
+                if action is not None:
+                    await _fin_action(ws, canal_ssh, action)
+                    return
+        except (AccesError, AccesLocalError, OSError) as exc:
+            with contextlib.suppress(RuntimeError):
+                await ws.close(code=4502, reason=str(exc).encode()[:120].decode(errors="ignore"))  # 123 octets au plus
             return
         with contextlib.suppress(RuntimeError):
             await ws.close(code=1000, reason="session terminée")
