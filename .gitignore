@@ -14,3 +14,7 @@ graphify-out/
 
 # Cibles SSH de scripts/outillage.sh (utilisateur@hote:chemin), propres à chacun
 .outillage-cibles
+
+# Python et caches posés par scripts/installer.sh
+.python/
+.cache/
