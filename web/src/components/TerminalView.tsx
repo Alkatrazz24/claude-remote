@@ -18,9 +18,11 @@ export function closeMessage(code: number, reason: string): { ok: boolean; text:
 interface Props {
   machine: Machine | undefined;
   machineId: string;
+  /** Tapée dès l'ouverture : l'installation lancée depuis l'écran Machines. */
+  command?: string;
 }
 
-export function TerminalView({ machine, machineId }: Props) {
+export function TerminalView({ machine, machineId, command }: Props) {
   const box = useRef<HTMLDivElement>(null);
   const [etat, setEtat] = useState<Etat>({ kind: "connexion" });
   const [essai, setEssai] = useState(0);
@@ -44,6 +46,7 @@ export function TerminalView({ machine, machineId }: Props) {
     ws.onopen = () => {
       setEtat({ kind: "ouvert" });
       term.focus();
+      if (command) send({ type: "input", data: command });
     };
     ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : "");
     ws.onclose = (e) => setEtat({ kind: "ferme", ...closeMessage(e.code, e.reason) });
@@ -60,7 +63,7 @@ export function TerminalView({ machine, machineId }: Props) {
       ws.close();
       term.dispose();
     };
-  }, [machineId, essai]);
+  }, [machineId, command, essai]);
 
   const name = machine?.name ?? machineId;
   return (
@@ -85,6 +88,12 @@ export function TerminalView({ machine, machineId }: Props) {
         </div>
       </div>
       <div className="pad term-pad">
+        {command && (
+          <p className="note">
+            Installation de claude-remote sur la machine. Quand elle est finie, lance <span className="mono">claude</span>{" "}
+            puis <span className="mono">/login</span> ici si on te le demande, puis « Tester » sur l'écran Machines.
+          </p>
+        )}
         <p className={etat.kind === "ferme" && !etat.ok ? "mnote err" : "mnote"} role="status">
           {etat.kind === "connexion" ? "Connexion…" : etat.kind === "ouvert" ? "Connecté." : etat.text}
         </p>

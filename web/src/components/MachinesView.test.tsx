@@ -62,4 +62,6 @@ test("ajouter un nœud rattaché à son serveur, puis poser la clé et voir le t
   // Terminal de secours : pour les machines jointes par SSH, pas pour le poste.
   expect(screen.getByRole("link", { name: "Terminal de gpu-1" })).toHaveAttribute("href", "#/terminal/gpu-1");
   expect(screen.queryByRole("link", { name: "Terminal de poste" })).toBeNull();
+  // Installer : tant que Claude Code n'a pas été vu sur la machine.
+  expect(screen.getByRole("link", { name: "Installer claude-remote sur gpu-1" })).toHaveAttribute("href", "#/terminal/gpu-1/installer");
 });

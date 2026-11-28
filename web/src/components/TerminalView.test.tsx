@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { terminalUrl } from "../api";
+import { INSTALL_COMMAND } from "../labels";
 import { closeMessage } from "./TerminalView";
 
 describe("terminal de secours", () => {
@@ -15,5 +16,11 @@ describe("terminal de secours", () => {
     expect(url.pathname).toBe("/ws/terminal/gpu-1");
     expect(url.searchParams.get("cols")).toBe("100");
     expect(url.searchParams.get("rows")).toBe("30");
+  });
+
+  it("installe en mode relais, avec sudo si besoin, et valide la ligne", () => {
+    expect(INSTALL_COMMAND).toContain("installer.sh | $s bash -s -- --relais");
+    expect(INSTALL_COMMAND).toContain('[ "$(id -u)" = 0 ] || s=sudo');
+    expect(INSTALL_COMMAND.endsWith("\r")).toBe(true);
   });
 });

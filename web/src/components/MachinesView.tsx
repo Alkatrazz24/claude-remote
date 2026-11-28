@@ -200,6 +200,11 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                           <a className="btn small" href={`#/terminal/${m.id}`} aria-label={`Terminal de ${m.name}`}>
                             Terminal
                           </a>
+                          {!m.claude_code_version && (
+                            <a className="btn small" href={`#/terminal/${m.id}/installer`} aria-label={`Installer claude-remote sur ${m.name}`}>
+                              Installer
+                            </a>
+                          )}
                         </>
                       )}
                       <a className="btn small" href="#/nouvelle">

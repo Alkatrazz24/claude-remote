@@ -6,6 +6,7 @@
 #   sudo scripts/installer.sh --ref <commit>     # une version précise (branche, étiquette ou commit)
 #   sudo scripts/installer.sh --port 8790 --host 127.0.0.1
 #   sudo scripts/installer.sh --sans-service     # construit seulement, sans systemd
+#   sudo scripts/installer.sh --relais           # machine pilotée par SSH : la commande seule, sans interface
 #   sudo scripts/installer.sh --desinstaller     # retire le service (garde la base et le code)
 #
 # Ce que fait le script, et rien d'autre :
@@ -19,7 +20,7 @@ set -euo pipefail
 DEPOT_URL="https://github.com/Alkatrazz24/claude-remote.git"
 NODE_MAJEUR=22
 
-ref="main" host="127.0.0.1" port="8790" service=1 desinstaller=0
+ref="main" host="127.0.0.1" port="8790" service=1 desinstaller=0 relais=0
 dossier="/opt/claude-remote" donnees="/var/lib/claude-remote" config="/etc/claude-remote"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -28,6 +29,7 @@ while [ $# -gt 0 ]; do
     --port) shift; port="${1:?--port attend un numéro}" ;;
     --dossier) shift; dossier="${1:?--dossier attend un chemin}" ;;
     --sans-service) service=0 ;;
+    --relais) relais=1 service=0 ;;
     --desinstaller) desinstaller=1 ;;
     -h|--help) sed -n 2,17p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Option inconnue : $1 (voir --help)" >&2; exit 2 ;;
@@ -75,6 +77,10 @@ paquets() {
   fi
 }
 
+# Le compte qui reçoit les connexions SSH (celui qui a lancé sudo) : c'est lui qui fait tourner le relais.
+compte="${SUDO_USER:-root}"
+maison_compte="$(getent passwd "$compte" | cut -d: -f6)"
+
 node_ok() { a node && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge "$NODE_MAJEUR" ]; }
 
 etape "Prérequis"
@@ -97,13 +103,13 @@ fi
 a uv || stop "uv introuvable après installation"
 info "uv : $(uv --version)"
 
-# Node.js 22 : d'abord les paquets de la distribution, sinon l'archive officielle (vérifiée par SHA-256).
-if ! node_ok; then
+# Node.js 22 (pour construire l'interface ; un relais n'en a pas besoin) : d'abord les paquets de la distribution, sinon l'archive officielle (vérifiée par SHA-256).
+if [ "$relais" = 0 ] && ! node_ok; then
   info "recherche de Node.js $NODE_MAJEUR dans les paquets de la distribution"
   { paquets "nodejs$NODE_MAJEUR" "nodejs$NODE_MAJEUR-npm" || paquets nodejs npm; } >/dev/null 2>&1 || true
   hash -r
 fi
-if ! node_ok; then
+if [ "$relais" = 0 ] && ! node_ok; then
   case "$(uname -m)" in
     x86_64) arch=x64 ;; aarch64|arm64) arch=arm64 ;; *) stop "architecture non prise en charge : $(uname -m)" ;;
   esac
@@ -121,15 +127,21 @@ if ! node_ok; then
   for b in node npm npx; do ln -sf "/opt/nodejs/bin/$b" "/usr/local/bin/$b"; done
   hash -r
 fi
-node_ok || stop "Node.js $NODE_MAJEUR introuvable après installation"
-info "node : $(node --version), npm : $(npm --version)"
+if [ "$relais" = 0 ]; then
+  node_ok || stop "Node.js $NODE_MAJEUR introuvable après installation"
+  info "node : $(node --version), npm : $(npm --version)"
+fi
 
 # Claude Code : on vérifie seulement. La connexion se fait à la main, avec l'abonnement de la personne.
 # Le service tourne en root : ce sont les identifiants Claude de root qui comptent, même lancé par sudo.
 maison_root="$(getent passwd root | cut -d: -f6)"
 claude_bin="$(command -v claude || true)"
-if [ -z "$claude_bin" ] && [ -x "$maison_root/.local/bin/claude" ]; then claude_bin="$maison_root/.local/bin/claude"; fi
-if [ -z "$claude_bin" ]; then
+for m in "$maison_compte" "$maison_root"; do
+  if [ -z "$claude_bin" ] && [ -x "$m/.local/bin/claude" ]; then claude_bin="$m/.local/bin/claude"; fi
+done
+if [ "$relais" = 1 ]; then
+  :  # un relais vérifie Claude Code à la fin, pour le compte SSH
+elif [ -z "$claude_bin" ]; then
   avert "Claude Code n'est pas installé : https://docs.claude.com/fr/docs/claude-code/setup"
   avert "l'interface marchera, mais les sessions échoueront tant que Claude Code manque."
 elif HOME="$maison_root" "$claude_bin" auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
@@ -157,14 +169,38 @@ etape "Construction"
 # Python géré par uv, rangé avec l'app pour que le service le trouve.
 export UV_PYTHON_INSTALL_DIR="$dossier/.python" UV_CACHE_DIR="$dossier/.cache/uv"
 export npm_config_cache="$dossier/.cache/npm" npm_config_update_notifier=false
-(cd "$dossier/web" && reessayer npm ci --no-audit --no-fund --loglevel=error && npm run build --silent) \
-  || stop "construction de l'interface impossible"
-info "interface construite"
+if [ "$relais" = 0 ]; then
+  (cd "$dossier/web" && reessayer npm ci --no-audit --no-fund --loglevel=error && npm run build --silent) \
+    || stop "construction de l'interface impossible"
+  info "interface construite"
+fi
 (cd "$dossier/server" && reessayer uv sync --locked --no-dev --quiet) || stop "installation du serveur impossible"
 "$dossier/server/.venv/bin/claude-remote" --help >/dev/null || stop "la commande claude-remote ne se lance pas"
 # Dans le PATH, pour qu'un nœud de contact puisse lancer `ssh <cette machine> claude-remote relay`.
 ln -sf "$dossier/server/.venv/bin/claude-remote" /usr/local/bin/claude-remote
 info "serveur installé (commande claude-remote dans /usr/local/bin)"
+
+if [ "$relais" = 1 ]; then
+  # Claude Code : celui qu'embarque le Claude Agent SDK, si la machine n'en a pas déjà un.
+  if [ -z "$claude_bin" ]; then
+    embarque="$("$dossier/server/.venv/bin/python" -c \
+      'import claude_agent_sdk, pathlib; print(pathlib.Path(claude_agent_sdk.__file__).parent / "_bundled" / "claude")')"
+    if [ -x "$embarque" ]; then
+      ln -sf "$embarque" /usr/local/bin/claude
+      claude_bin=/usr/local/bin/claude
+      info "claude : $("$claude_bin" --version) (installé avec claude-remote)"
+    else
+      avert "Claude Code introuvable : https://docs.claude.com/fr/docs/claude-code/setup"
+    fi
+  fi
+  etape "Terminé (relais)"
+  if [ -n "$claude_bin" ] && HOME="$maison_compte" "$claude_bin" auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+    info "Claude Code est connecté pour $compte : la machine est prête."
+  else
+    info "Dernière étape, une seule fois, en tant que $compte : lance « claude » puis « /login » (ton abonnement)."
+  fi
+  exit 0
+fi
 
 if [ "$service" = 0 ]; then
   etape "Terminé (sans service)"
