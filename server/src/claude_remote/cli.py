@@ -1,4 +1,4 @@
-"""Points d'entrée : `claude-remote serve`, `claude-remote relay` et `claude-remote smoke`."""
+"""Points d'entrée : `claude-remote serve`, `relay`, `client` et `smoke`."""
 
 from __future__ import annotations
 
@@ -125,6 +125,21 @@ def main(argv: list[str] | None = None) -> int:
     relay = sub.add_parser("relay", help="mode relais : lancé par le nœud de contact via SSH, parle sur stdin/stdout")
     relay.add_argument("--fake", action="store_true", help="faux Claude (tests) : rien n'est envoyé à Anthropic")
 
+    client = sub.add_parser("client", help="mode client, sur ton poste : regroupe plusieurs serveurs")
+    client.add_argument(
+        "--serveur",
+        action="append",
+        default=[],
+        metavar="ID=CIBLE",
+        help="un serveur, ex. cluster-a=root@10.0.0.1 (tunnel SSH) ou cluster-b=http://10.1.0.5:8790 (répétable)",
+    )
+    client.add_argument("--port", type=int, default=8780, help="port local de l'interface")
+    client.add_argument("--port-distant", type=int, default=8790, help="port de l'API sur les serveurs")
+    client.add_argument("--ssh", default=os.environ.get("CLAUDE_REMOTE_SSH", "ssh"), help="commande ssh du poste")
+    client.add_argument(
+        "--web", default=os.environ.get("CLAUDE_REMOTE_WEB", str(DEFAULT_WEB)), help="dossier de l'interface construite"
+    )
+
     smoke = sub.add_parser("smoke", help="essai réel avec Claude Code sur cette machine (lecture seule)")
     smoke.add_argument("--cwd", default=os.getcwd(), help="dossier de travail de l'essai")
 
@@ -136,6 +151,8 @@ def main(argv: list[str] | None = None) -> int:
             return 2
         asyncio.run(serve_stdio(_runner(args.fake)))
         return 0
+    if args.cmd == "client":
+        return _client(args)
     return asyncio.run(_smoke(args.cwd))
 
 
@@ -164,6 +181,32 @@ def _serve(args: argparse.Namespace) -> int:
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")
     uvicorn.run(create_app(manager, token=token, web_dir=args.web), host=args.host, port=args.port)
+    return 0
+
+
+def _client(args: argparse.Namespace) -> int:
+    import shlex
+
+    import uvicorn
+
+    from .client import Client, create_client_app, parse_serveur
+
+    if not args.serveur:
+        print("Indique au moins un serveur : --serveur cluster-a=root@10.0.0.1", file=sys.stderr)
+        return 2
+    try:
+        client = Client([parse_serveur(spec, args.port_distant) for spec in args.serveur], shlex.split(args.ssh))
+    except ValueError as exc:
+        print(f"--serveur : {exc}", file=sys.stderr)
+        return 2
+    if not Path(args.web, "index.html").is_file():
+        print(f"Interface absente ({args.web}) : construis-la avec `npm run build`.", file=sys.stderr)
+        return 2
+    print(f"Interface : http://127.0.0.1:{args.port}")
+    for sid in client.serveurs:
+        print(f"  {sid} : http://127.0.0.1:{args.port}/s/{sid}/")
+    # Toujours sur la boucle locale : le client n'a pas de mot de passe à lui, ceux des serveurs suffisent.
+    uvicorn.run(create_client_app(client, web_dir=args.web), host="127.0.0.1", port=args.port)
     return 0
 
 

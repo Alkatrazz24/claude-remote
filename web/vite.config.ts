@@ -7,6 +7,8 @@ const server = process.env.CLAUDE_REMOTE_URL ?? "http://127.0.0.1:8790";
 
 export default defineConfig({
   plugins: [react()],
+  // Chemins relatifs : l'interface marche aussi sous /s/<serveur>/ quand le mode client la sert.
+  base: "./",
   server: {
     proxy: {
       "/api": server,

@@ -57,6 +57,29 @@ déclare-les en relais SSH : `claude-remote` et Claude Code installés sur chaqu
 ci-dessus), une clé SSH dans le conteneur (volume sur `/root/.ssh`), puis `--relay`. Pour piloter une seule machine directement,
 préfère le script d'installation.
 
+## Plusieurs serveurs depuis ton poste (mode client)
+
+Trois types de machines : le **client** (ton poste, avec le navigateur), le **serveur** ou nœud de contact
+(là où tourne `claude-remote serve`) et les **nœuds** qu'il pilote (les relais). Un serveur ne pilote que
+les nœuds qu'il joint par SSH. Si tu as plusieurs clusters, sur des réseaux qui ne se voient pas, installe
+un serveur dans chacun et regroupe-les sur ton poste :
+
+```bash
+git clone https://github.com/Alkatrazz24/claude-remote && cd claude-remote
+cd web && npm ci && npm run build && cd ../server
+uv run claude-remote client --serveur cluster-a=root@10.0.0.1 --serveur cluster-b=admin@cluster-b.example
+# puis http://127.0.0.1:8780/s/cluster-a/ ou http://127.0.0.1:8780/s/cluster-b/
+```
+
+Le client ouvre lui-même un tunnel SSH vers chaque serveur, avec tes clés et ton `~/.ssh/config`, et le
+rouvre s'il tombe. Il marche sous Linux, macOS et Windows (`ssh` est fourni avec Windows 10 et plus). Un
+serveur déjà joignable en direct (réseau privé, Tailscale) s'écrit `cluster-c=http://10.1.0.5:8790`.
+`/client/serveurs` donne l'état de chacun.
+
+Le client ne garde rien. Chaque serveur garde ses sessions, son garde-fou et ses demandes d'accord, et
+chacun a son propre mot de passe, que le navigateur retient séparément. Le client n'écoute que sur ton
+poste.
+
 ## Essayer en local (faux Claude, rien n'est envoyé à Anthropic)
 
 ```bash
