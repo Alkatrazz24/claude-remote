@@ -22,8 +22,10 @@ from websockets.exceptions import ConnectionClosed
 from claude_remote.acces import (
     Acces,
     AccesError,
+    chemin_atelier,
     cle_app,
     cle_publique,
+    consigne_atelier,
     decouper,
     poser_cle,
     rebond,
@@ -125,6 +127,7 @@ async def sshd(tmp_path: Path) -> AsyncIterator[tuple[int, Path]]:
         server_factory=lambda: _Serveur(maison),
         server_host_keys=[cle_hote],
         process_factory=_executer(maison),
+        sftp_factory=lambda chan: asyncssh.SFTPServer(chan, chroot=str(maison).encode()),
         line_editor=False,
     )
     port = serveur.sockets[0].getsockname()[1]
@@ -363,3 +366,77 @@ async def test_installation_par_le_navigateur(
         assert ws.close_code == 4409
     finally:
         fond.stop()
+
+
+async def test_atelier_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    """Agents, skills et documentation d'un serveur : lus, écrits et retirés par l'API, via SFTP ; les
+    identifiants Claude, à côté, ne sont jamais lus."""
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    (maison / ".ssh").mkdir()
+    (maison / ".ssh" / "authorized_keys").write_text(cle_publique(cle) + "\n")
+    (maison / ".claude" / "agents").mkdir(parents=True)
+    (maison / ".claude" / "agents" / "reseau.md").write_text("---\nname: reseau\n---\nLe réseau.\n")
+    (maison / ".claude" / "agents" / "notes.txt").write_text("pas un agent")
+    (maison / ".claude" / ".credentials.json").write_text('{"secret": "x"}')
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    acces = Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
+    app = create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.get("/api/machines/s01/atelier")
+        assert r.status_code == 200, r.text
+        assert r.json() == {
+            "agents": [{"nom": "reseau", "contenu": "---\nname: reseau\n---\nLe réseau.\n"}],
+            "skills": [],
+            "documentation": "",
+        }
+        assert "secret" not in r.text
+
+        assert (
+            await c.put("/api/machines/s01/atelier/agents/stockage", json={"contenu": "Stockage"})
+        ).status_code == 204
+        r = await c.put("/api/machines/s01/atelier/skills/sauvegarde", json={"contenu": "---\nname: sauvegarde\n---\n"})
+        assert r.status_code == 204
+        r = await c.put("/api/machines/s01/atelier/documentation", json={"contenu": "# s01\n"})
+        assert r.status_code == 204
+        assert (maison / ".claude" / "agents" / "stockage.md").read_text() == "Stockage"
+        assert (maison / ".claude" / "skills" / "sauvegarde" / "SKILL.md").is_file()
+        assert (maison / ".claude" / "CLAUDE.md").read_text() == "# s01\n"
+        a = (await c.get("/api/machines/s01/atelier")).json()
+        assert [x["nom"] for x in a["agents"]] == ["reseau", "stockage"]
+        assert [x["nom"] for x in a["skills"]] == ["sauvegarde"]
+
+        (maison / ".claude" / "skills" / "sauvegarde" / "script.sh").write_text("echo")
+        assert (await c.delete("/api/machines/s01/atelier/skills/sauvegarde")).status_code == 204
+        assert not (maison / ".claude" / "skills" / "sauvegarde").exists()
+        assert (await c.delete("/api/machines/s01/atelier/agents/stockage")).status_code == 204
+        assert (await c.delete("/api/machines/s01/atelier/agents/stockage")).status_code == 502  # déjà parti
+
+        # Noms qui sortiraient du dossier, genre inconnu, nœud de contact : refusés.
+        assert (await c.put("/api/machines/s01/atelier/agents/a.b", json={"contenu": "x"})).status_code == 422
+        assert (await c.put("/api/machines/s01/atelier/agents/.cache", json={"contenu": "x"})).status_code == 422
+        assert (await c.put("/api/machines/s01/atelier/plugins/x", json={"contenu": "x"})).status_code == 422
+        assert (await c.get("/api/machines/poste/atelier")).status_code == 409
+
+        # Faire modifier l'agent par le Claude du serveur : une session s'ouvre sur s01, dans son dossier personnel.
+        r = await c.post(
+            "/api/machines/s01/atelier/demande",
+            json={"genre": "agents", "nom": "reseau", "consigne": "Ajoute les VLAN du cluster."},
+        )
+        assert r.status_code == 201, r.text
+        s = r.json()
+        assert s["machine_id"] == "s01" and s["kind"] == "independent" and s["title"] == "Atelier : reseau"
+        assert s["cwd"] == "/"  # la racine du chroot du faux serveur
+        assert (
+            await c.post("/api/machines/s01/atelier/demande", json={"genre": "agents", "consigne": "x"})
+        ).status_code == 422
+
+
+def test_consigne_atelier() -> None:
+    texte = consigne_atelier("agents", "stockage", "Ajoute le pool ZFS.", "/home/ali")
+    assert "`/home/ali/.claude/agents/stockage.md`" in texte and texte.endswith("Demande : Ajoute le pool ZFS.")
+    assert "/home/ali/.claude/CLAUDE.md" in consigne_atelier("documentation", None, "x", "/home/ali/")
+    with pytest.raises(AccesError):
+        chemin_atelier("agents", "../x")

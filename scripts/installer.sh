@@ -109,8 +109,15 @@ if [ "$conteneur" = 1 ]; then
   "$moteur" rm -f claude-remote >/dev/null 2>&1 || true
   cles=()
   [ -d "$maison_compte/.ssh" ] && cles=(-v "$maison_compte/.ssh:/root/.ssh:ro")
+  # L'atelier (agents, skills, CLAUDE.md) reste sur l'hôte, dans le ~/.claude du compte, pour que l'app
+  # le modifie par SFTP ; les identifiants Claude, eux, restent dans le volume.
+  atelier="$maison_compte/.claude"
+  mkdir -p "$atelier/agents" "$atelier/skills" && touch "$atelier/CLAUDE.md"
+  chown "$compte:" "$atelier" "$atelier/agents" "$atelier/skills" "$atelier/CLAUDE.md" 2>/dev/null || true
   "$moteur" run -d --name claude-remote --restart unless-stopped --network host \
     -v claude-remote-claude:/root/.claude -v claude-remote-data:/data "${cles[@]}" \
+    -v "$atelier/agents:/root/.claude/agents" -v "$atelier/skills:/root/.claude/skills" \
+    -v "$atelier/CLAUDE.md:/root/.claude/CLAUDE.md" \
     "$IMAGE" sleep infinity >/dev/null || stop "le conteneur ne démarre pas"
   info "conteneur claude-remote lancé (réseau de l'hôte ; identifiants Claude dans le volume claude-remote-claude)"
   # Le conteneur appartient à root : un autre compte y entre par sudo (sans mot de passe pour le relais).

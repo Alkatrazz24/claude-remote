@@ -8,6 +8,9 @@ passe de la machine (une seule fois), le test de connexion et le terminal de sec
 - Clés d'hôte : la première connexion à une machine enregistre sa clé dans `~/.ssh/known_hosts` (comme
   `ssh` avec `StrictHostKeyChecking=accept-new`). Ensuite, une clé différente bloque tout, avant que le
   mot de passe ne parte.
+- Atelier : les agents, skills et la documentation Claude Code d'un serveur se lisent et s'écrivent par SFTP,
+  dans `~/.claude/agents`, `~/.claude/skills` et `~/.claude/CLAUDE.md`, et nulle part ailleurs (jamais les
+  identifiants Claude, qui sont dans le même dossier).
 """
 
 from __future__ import annotations
@@ -24,7 +27,7 @@ from typing import Any
 
 import asyncssh
 
-from .models import Machine, MachineCheck
+from .models import NOM_ATELIER, Atelier, AtelierItem, Machine, MachineCheck
 from .relay import ssh_destination
 
 # Ajoute la clé lue sur l'entrée standard, sans doublon, avec les droits attendus par sshd.
@@ -276,3 +279,139 @@ async def executer(
                 proc.stdin.write_eof()  # rien à lire : la commande ne doit pas attendre l'entrée
         pile.callback(proc.close)
         yield proc
+
+
+# Atelier : chemins relatifs au dossier personnel du compte SSH.
+AGENTS, SKILLS, DOCUMENTATION = ".claude/agents", ".claude/skills", ".claude/CLAUDE.md"
+TAILLE_MAX = 256 * 1024  # au-delà, le fichier n'est pas un agent ni une skill : on ne le charge pas
+
+
+def chemin_atelier(genre: str, nom: str | None = None) -> str:
+    """Le fichier d'un élément de l'atelier ; refuse tout nom qui sortirait de son dossier."""
+    if genre == "documentation":
+        return DOCUMENTATION
+    if genre not in ("agents", "skills") or nom is None or not re.fullmatch(NOM_ATELIER, nom) or ".." in nom:
+        raise AccesError(f"élément d'atelier invalide : {genre}/{nom}")
+    return f"{AGENTS}/{nom}.md" if genre == "agents" else f"{SKILLS}/{nom}/SKILL.md"
+
+
+@contextlib.asynccontextmanager
+async def _sftp(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None, secondes: float
+) -> AsyncIterator[asyncssh.SFTPClient]:
+    with _erreurs("clé de l'app refusée : pose d'abord la clé sur cette machine"):
+        async with asyncio.timeout(secondes):
+            auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
+            async with _connecter(machine, via, cle, known_hosts, **auth) as conn, conn.start_sftp_client() as sftp:
+                yield sftp
+
+
+async def _lire(sftp: asyncssh.SFTPClient, chemin: str) -> str | None:
+    """Le texte d'un fichier, ou None s'il n'existe pas, n'est pas un fichier ou est trop gros."""
+    try:
+        attrs = await sftp.stat(chemin)
+        if attrs.type != asyncssh.FILEXFER_TYPE_REGULAR or (attrs.size or 0) > TAILLE_MAX:
+            return None
+        async with sftp.open(chemin, "rb") as f:
+            data: bytes = await f.read()
+    except asyncssh.SFTPNoSuchFile:
+        return None
+    return data.decode("utf-8", errors="replace")
+
+
+async def _noms(sftp: asyncssh.SFTPClient, dossier: str) -> list[str]:
+    try:
+        noms = await sftp.listdir(dossier)
+    except asyncssh.SFTPNoSuchFile:
+        return []
+    return sorted(str(n) for n in noms if str(n) not in (".", ".."))
+
+
+async def lire_atelier(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None = None, secondes: float = 20
+) -> Atelier:
+    async with _sftp(machine, via, cle, known_hosts, secondes) as sftp:
+        agents, skills = [], []
+        for n in await _noms(sftp, AGENTS):
+            nom = n[:-3]
+            if n.endswith(".md") and re.fullmatch(NOM_ATELIER, nom):
+                texte = await _lire(sftp, f"{AGENTS}/{n}")
+                if texte is not None:
+                    agents.append(AtelierItem(nom=nom, contenu=texte))
+        for nom in await _noms(sftp, SKILLS):
+            if re.fullmatch(NOM_ATELIER, nom):
+                texte = await _lire(sftp, f"{SKILLS}/{nom}/SKILL.md")
+                if texte is not None:
+                    skills.append(AtelierItem(nom=nom, contenu=texte))
+        return Atelier(agents=agents, skills=skills, documentation=await _lire(sftp, DOCUMENTATION) or "")
+
+
+async def ecrire_atelier(
+    machine: Machine,
+    via: str | None,
+    cle: Path,
+    genre: str,
+    nom: str | None,
+    contenu: str,
+    known_hosts: Path | None = None,
+    secondes: float = 20,
+) -> None:
+    """Écrit un agent, une skill ou la documentation (dossiers créés au besoin), en remplaçant l'ancien."""
+    chemin = chemin_atelier(genre, nom)
+    async with _sftp(machine, via, cle, known_hosts, secondes) as sftp:
+        dossier = chemin.rpartition("/")[0]
+        await sftp.makedirs(dossier, exist_ok=True)
+        async with sftp.open(chemin, "wb") as f:
+            await f.write(contenu.encode())
+
+
+async def supprimer_atelier(
+    machine: Machine,
+    via: str | None,
+    cle: Path,
+    genre: str,
+    nom: str,
+    known_hosts: Path | None = None,
+    secondes: float = 20,
+) -> None:
+    """Retire un agent (son fichier) ou une skill (tout son dossier)."""
+    chemin = chemin_atelier(genre, nom)
+    if genre == "documentation":
+        raise AccesError("la documentation ne se retire pas : vide-la")
+    async with _sftp(machine, via, cle, known_hosts, secondes) as sftp:
+        try:
+            if genre == "agents":
+                await sftp.remove(chemin)
+            else:
+                await sftp.rmtree(chemin.rpartition("/")[0])
+        except asyncssh.SFTPNoSuchFile as exc:
+            raise AccesError(f"{genre}/{nom} n'existe pas sur la machine") from exc
+
+
+async def dossier_personnel(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None = None, secondes: float = 20
+) -> str:
+    """Le dossier personnel du compte SSH sur la machine (là où est son ~/.claude)."""
+    async with _sftp(machine, via, cle, known_hosts, secondes) as sftp:
+        return str(await sftp.realpath("."))
+
+
+def consigne_atelier(genre: str, nom: str | None, consigne: str, maison: str) -> str:
+    """Le premier message de la session qui fait modifier l'atelier par le Claude du serveur."""
+    chemin = f"{maison.rstrip('/')}/{chemin_atelier(genre, nom)}"
+    quoi = {
+        "agents": f"l'agent Claude Code « {nom} »",
+        "skills": f"la skill Claude Code « {nom} »",
+        "documentation": "la documentation Claude Code (CLAUDE.md) de ce compte",
+    }[genre]
+    forme = {
+        "agents": "un frontmatter YAML (name, description, et tools ou model au besoin), puis les consignes de l'agent",
+        "skills": "un frontmatter YAML (name, description), puis les instructions de la skill",
+        "documentation": "du Markdown, lu par Claude Code au début de chaque session sur cette machine",
+    }[genre]
+    return (
+        f"[claude-remote · atelier] Modifie {quoi} de cette machine, dans `{chemin}` (crée-le s'il n'existe pas). "
+        f"Format : {forme}. Lis d'abord le fichier actuel, et examine la machine en lecture seule si la demande "
+        "l'exige. Ne modifie aucun autre fichier de ~/.claude, puis résume ce que tu as changé.\n\n"
+        f"Demande : {consigne}"
+    )

@@ -96,3 +96,18 @@ export interface Approval {
   created_at: string;
   decided_at: string | null;
 }
+
+/** Atelier d'une machine : `agents` = ~/.claude/agents/<nom>.md, `skills` = ~/.claude/skills/<nom>/SKILL.md,
+ * `documentation` = ~/.claude/CLAUDE.md. `contenu` est le fichier entier, frontmatter compris. */
+export type AtelierGenre = "agents" | "skills";
+
+export interface AtelierItem {
+  nom: string;
+  contenu: string;
+}
+
+export interface Atelier {
+  agents: AtelierItem[];
+  skills: AtelierItem[];
+  documentation: string;
+}
