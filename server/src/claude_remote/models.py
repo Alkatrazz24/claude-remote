@@ -122,6 +122,33 @@ class KeyInstall(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+# Atelier d'un serveur : ses agents, ses skills et sa documentation Claude Code (dans son ~/.claude).
+NOM_ATELIER = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
+
+
+class AtelierItem(BaseModel):
+    nom: str
+    contenu: str
+
+
+class Atelier(BaseModel):
+    agents: list[AtelierItem]
+    skills: list[AtelierItem]
+    documentation: str
+
+
+class AtelierTexte(BaseModel):
+    contenu: str = Field(max_length=200_000)
+
+
+class AtelierDemande(BaseModel):
+    """Faire modifier un élément de l'atelier par le Claude du serveur lui-même."""
+
+    genre: str = Field(pattern=r"^(agents|skills|documentation)$")
+    nom: str | None = Field(default=None, pattern=NOM_ATELIER)
+    consigne: str = Field(min_length=1, max_length=10_000)
+
+
 class SessionCreate(BaseModel):
     kind: SessionKind
     machine_id: str

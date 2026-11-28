@@ -99,6 +99,14 @@ Une session sur un **nœud** tourne par défaut sur **son serveur**, qui agit su
 donc joindre ses nœuds avec ses propres clés) ; à l'ouverture, tu peux choisir de faire tourner Claude sur le
 nœud lui-même, s'il y est installé.
 
+Chaque serveur (et chaque nœud) garde ses propres **agents, skills et documentation** Claude Code, dans le
+`~/.claude` du compte SSH : `agents/<nom>.md`, `skills/<nom>/SKILL.md` et `CLAUDE.md`. L'app les lit et les
+écrit par SFTP avec sa clé (`/api/machines/<id>/atelier`), sans jamais toucher aux identifiants Claude rangés
+à côté. Pour faire enrichir un agent par le Claude du serveur lui-même (« ajoute les VLAN du cluster à l'agent
+réseau »), `/api/machines/<id>/atelier/demande` ouvre une session sur ce serveur ; son écriture passe par le
+garde-fou, et la demande d'accord montre le changement. En conteneur, ces trois éléments restent sur l'hôte,
+montés dans le conteneur.
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 

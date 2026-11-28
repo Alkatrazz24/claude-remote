@@ -1,4 +1,14 @@
-import type { Approval, Machine, MachineCheck, MachineCreate, Session, SessionCreate, SessionEvent } from "./types";
+import type {
+  Approval,
+  Atelier,
+  AtelierGenre,
+  Machine,
+  MachineCheck,
+  MachineCreate,
+  Session,
+  SessionCreate,
+  SessionEvent,
+} from "./types";
 
 /** Préfixe des appels. Servie par le mode client (`/s/<serveur>/`), l'interface parle à ce serveur-là ;
  * servie par le serveur lui-même, elle parle à la racine. */
@@ -78,6 +88,16 @@ export const api = {
   approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>
     call<Approval>("POST", `/api/approvals/${id}`, { decision }),
+  // Agents, skills et documentation Claude Code d'un serveur ou d'un nœud (dans son ~/.claude, par SFTP).
+  atelier: (id: string) => call<Atelier>("GET", `/api/machines/${id}/atelier`),
+  saveAtelier: (id: string, genre: AtelierGenre, nom: string, contenu: string) =>
+    call<void>("PUT", `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`, { contenu }),
+  deleteAtelier: (id: string, genre: AtelierGenre, nom: string) =>
+    call<void>("DELETE", `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`),
+  saveDocumentation: (id: string, contenu: string) =>
+    call<void>("PUT", `/api/machines/${id}/atelier/documentation`, { contenu }),
+  askAtelier: (id: string, genre: AtelierGenre | "documentation", nom: string | null, consigne: string) =>
+    call<Session>("POST", `/api/machines/${id}/atelier/demande`, { genre, nom, consigne }),
   fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 

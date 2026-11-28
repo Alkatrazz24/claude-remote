@@ -11,16 +11,35 @@ from typing import Annotated, Any
 
 import asyncssh
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Path as FastPath
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .acces import Acces, AccesError, commande_installation, executer, poser_cle, rebond, terminal, verifier
+from .acces import (
+    Acces,
+    AccesError,
+    commande_installation,
+    consigne_atelier,
+    dossier_personnel,
+    ecrire_atelier,
+    executer,
+    lire_atelier,
+    poser_cle,
+    rebond,
+    supprimer_atelier,
+    terminal,
+    verifier,
+)
 from .manager import SessionError, SessionManager
 from .models import (
+    NOM_ATELIER,
     Approval,
     ApprovalAnswer,
+    Atelier,
+    AtelierDemande,
+    AtelierTexte,
     Event,
     ForkCreate,
     KeyInstall,
@@ -32,8 +51,12 @@ from .models import (
     MessageCreate,
     Session,
     SessionCreate,
+    SessionKind,
     SessionNode,
 )
+
+# Les éléments de l'atelier qui portent un nom (la documentation, elle, est unique).
+GENRE = r"^(agents|skills)$"
 
 
 def create_app(
@@ -130,6 +153,75 @@ def create_app(
             await poser_cle(m, rebond(m, store.get_machine), data.password, a.cle, a.known_hosts)
         except AccesError as exc:
             raise HTTPException(502, str(exc)) from exc
+
+    # Atelier d'une machine : ses agents, skills et sa documentation Claude Code, lus et écrits par SFTP.
+    def _atelier(machine_id: str) -> tuple[Machine, Acces, str | None]:
+        m, a = _machine(machine_id), _acces()
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "l'atelier du nœud de contact se gère dans son propre ~/.claude")
+        return m, a, rebond(m, store.get_machine)
+
+    @contextlib.contextmanager
+    def _ssh_502() -> Any:
+        try:
+            yield
+        except AccesError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.get("/api/machines/{machine_id}/atelier", dependencies=api)
+    async def get_atelier(machine_id: str) -> Atelier:
+        m, a, via = _atelier(machine_id)
+        with _ssh_502():
+            return await lire_atelier(m, via, a.cle, a.known_hosts)
+
+    @app.put("/api/machines/{machine_id}/atelier/documentation", status_code=204, dependencies=api)
+    async def put_documentation(machine_id: str, data: AtelierTexte) -> None:
+        m, a, via = _atelier(machine_id)
+        with _ssh_502():
+            await ecrire_atelier(m, via, a.cle, "documentation", None, data.contenu, a.known_hosts)
+
+    @app.put("/api/machines/{machine_id}/atelier/{genre}/{nom}", status_code=204, dependencies=api)
+    async def put_atelier(
+        machine_id: str,
+        genre: Annotated[str, FastPath(pattern=GENRE)],
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)],
+        data: AtelierTexte,
+    ) -> None:
+        m, a, via = _atelier(machine_id)
+        with _ssh_502():
+            await ecrire_atelier(m, via, a.cle, genre, nom, data.contenu, a.known_hosts)
+
+    @app.delete("/api/machines/{machine_id}/atelier/{genre}/{nom}", status_code=204, dependencies=api)
+    async def delete_atelier(
+        machine_id: str,
+        genre: Annotated[str, FastPath(pattern=GENRE)],
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)],
+    ) -> None:
+        m, a, via = _atelier(machine_id)
+        with _ssh_502():
+            await supprimer_atelier(m, via, a.cle, genre, nom, a.known_hosts)
+
+    @app.post("/api/machines/{machine_id}/atelier/demande", status_code=201, dependencies=api)
+    async def demande_atelier(machine_id: str, data: AtelierDemande) -> Session:
+        """Ouvre une session sur la machine, dont le Claude modifie l'élément ; ses écritures passent par
+        le garde-fou, et l'accord demandé montre le changement."""
+        m, a, via = _atelier(machine_id)
+        if data.genre != "documentation" and not data.nom:
+            raise HTTPException(422, "nom manquant")
+        with _ssh_502():
+            maison = await dossier_personnel(m, via, a.cle, a.known_hosts)
+            prompt = consigne_atelier(data.genre, data.nom, data.consigne, maison)
+        quoi = data.nom if data.genre != "documentation" else "CLAUDE.md"
+        return await manager.create(
+            SessionCreate(
+                kind=SessionKind.INDEPENDENT,
+                machine_id=m.id,
+                prompt=prompt,
+                title=f"Atelier : {quoi}"[:120],
+                cwd=maison,
+                on_node=True,
+            )
+        )
 
     @app.get("/api/sessions", dependencies=api)
     async def list_sessions() -> list[Session]:
