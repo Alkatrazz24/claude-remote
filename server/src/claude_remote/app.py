@@ -144,7 +144,9 @@ def create_app(
             return MachineCheck(ok=True, claude_remote=__version__, claude_code=m.claude_code_version)
         r = await verifier(a.ssh, m, rebond(m, store.get_machine))
         if r.ok:
-            store.set_machine_seen(m.id, r.claude_code)
+            # La version n'est gardée que si claude-remote est là aussi : c'est elle qui dit « machine prête »
+            # (et cache le bouton Installer), même quand Claude Code était installé avant.
+            store.set_machine_seen(m.id, r.claude_code if r.claude_remote else None)
         return r
 
     @app.post("/api/machines/{machine_id}/cle", status_code=204, dependencies=api)
