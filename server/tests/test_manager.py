@@ -238,6 +238,9 @@ async def test_setup_principal_creates_once(manager: SessionManager, runner: Fak
     s, cree = await manager.principal(PrincipalCreate(reglages=Reglages(model="opus")))
     await manager.drain()
     assert cree and s.kind is SessionKind.PRINCIPAL and s.machine_id == "main" and s.title == "Session principale"
+    from pathlib import Path
+
+    assert s.cwd == str(Path.home())  # pas « /root » : le poste peut être sous Windows
     assert runner.calls[-1].prompt == PRINCIPAL_BRIEF and s.reglages.model == "opus"
     encore, cree = await manager.principal(PrincipalCreate(prompt="autre"))
     assert not cree and encore.id == s.id and len(runner.calls) == 1  # rien de relancé

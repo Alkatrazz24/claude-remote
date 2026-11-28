@@ -108,7 +108,8 @@ garde-fou, et la demande d'accord montre le changement. En conteneur, ces trois 
 montés dans le conteneur.
 
 Chaque session charge l'atelier de la machine où tourne Claude : ses agents (option `agents` du SDK), ses
-skills (présentées comme un plugin local le temps du tour) et son `CLAUDE.md` (ajouté au prompt système). Aucun
+skills (présentées comme un plugin local le temps du tour), ses plugins installés par `claude plugin install`
+(Ponytail, plugins officiels…) et son `CLAUDE.md` (ajouté au prompt système). Aucun
 réglage du disque n'est lu (`setting_sources=[]`), donc ni hook ni règle d'autorisation ne contourne le
 garde-fou. À l'ouverture, une session peut aussi choisir son modèle, son effort, des consignes en plus, ou
 se passer de l'atelier (`reglages`). Une sous-session reprend le modèle et l'effort de l'orchestrateur.

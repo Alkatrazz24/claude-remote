@@ -120,11 +120,14 @@ def _frontmatter(texte: str) -> tuple[dict[str, Any], str]:
     if not sep:
         return {}, texte
     champs: dict[str, Any] = {}
-    cle = None
+    cle, bloc = None, False
     for ligne in entete.splitlines():
         if m := re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", ligne):
             cle, valeur = m.group(1), m.group(2).strip().strip("\"'")
-            champs[cle] = valeur
+            bloc = valeur in (">", "|", ">-", "|-")  # texte sur les lignes suivantes, indentées
+            champs[cle] = "" if bloc else valeur
+        elif cle and bloc and ligne.startswith((" ", "\t")):
+            champs[cle] = f"{champs[cle]} {ligne.strip()}".strip()
         elif cle and (m := re.match(r"^\s+-\s*(.+)$", ligne)):
             precedent = champs.get(cle)
             liste = precedent if isinstance(precedent, list) else []
@@ -170,11 +173,42 @@ def documentation_atelier(fichier: Path) -> str | None:
     return None
 
 
+def plugins_installes(claude: Path, cwd: str) -> list[Path]:
+    """Les plugins installés sur la machine avec `claude plugin install` (ponytail, plugins officiels…) :
+    portée « user », plus ceux d'un projet qui contient le dossier de travail. Un plugin désactivé dans
+    ~/.claude/settings.json reste de côté. Leurs crochets tournent, mais un refus du garde-fou l'emporte
+    toujours sur un accord donné par un autre crochet."""
+    try:
+        installes = json.loads((claude / "plugins" / "installed_plugins.json").read_text()).get("plugins", {})
+    except (OSError, ValueError, AttributeError):
+        return []
+    try:
+        actifs = json.loads((claude / "settings.json").read_text()).get("enabledPlugins", {})
+    except (OSError, ValueError, AttributeError):
+        actifs = {}
+    dossier = Path(cwd)
+    chemins: list[Path] = []
+    for nom, entrees in installes.items() if isinstance(installes, dict) else ():
+        if actifs.get(nom) is False:
+            continue
+        for e in entrees if isinstance(entrees, list) else ():
+            projet = e.get("projectPath") if isinstance(e, dict) else None
+            ici = e.get("scope") == "user" or (projet and dossier.is_relative_to(projet))
+            chemin = Path(str(e.get("installPath", ""))) if ici else None
+            if chemin is not None and chemin.is_dir() and chemin not in chemins:
+                chemins.append(chemin)
+    return chemins
+
+
 @contextlib.contextmanager
 def plugin_skills(dossier: Path) -> Iterator[Path | None]:
     """Les skills de `~/.claude/skills`, présentées à Claude Code comme un plugin local « atelier » (le temps du
     tour) : on garde `setting_sources=[]`, donc aucun réglage, hook ni règle du disque n'est chargé."""
-    if not dossier.is_dir() or not any((d / "SKILL.md").is_file() for d in dossier.iterdir() if d.is_dir()):
+    try:
+        presentes = dossier.is_dir() and any((d / "SKILL.md").is_file() for d in dossier.iterdir() if d.is_dir())
+    except OSError:  # dossier illisible : le tour se fait sans les skills plutôt que d'échouer
+        presentes = False
+    if not presentes:
         yield None
         return
     racine = Path(tempfile.mkdtemp(prefix="claude-remote-atelier-"))
@@ -247,7 +281,9 @@ class ClaudeRunner:
         claude = (self._maison or Path.home()) / ".claude"
         ajouts = [ROLE_PROMPT.get(req.session.kind)]
         agents: dict[str, AgentDefinition] | None = None
+        plugins = [plugin] if plugin is not None else []
         if reglages.atelier:
+            plugins += plugins_installes(claude, req.session.cwd)
             doc = documentation_atelier(claude / "CLAUDE.md")
             if doc:
                 ajouts.append(f"Documentation de cette machine (~/.claude/CLAUDE.md) :\n{doc}")
@@ -259,8 +295,8 @@ class ClaudeRunner:
             mcp_servers=self.tool_server(req),
             system_prompt={"type": "preset", "preset": "claude_code", "append": append} if append else None,
             agents=agents,
-            plugins=[{"type": "local", "path": str(plugin)}] if plugin is not None else [],
-            skills="all" if plugin is not None else None,
+            plugins=[{"type": "local", "path": str(p)} for p in plugins],
+            skills="all" if plugins else None,
             effort=reglages.effort,  # type: ignore[arg-type]
             cwd=req.session.cwd,
             permission_mode=mode,  # type: ignore[arg-type]
