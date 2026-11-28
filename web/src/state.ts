@@ -16,7 +16,8 @@ export type Action =
   | { type: "session"; session: Session; ifMissing?: boolean }
   | { type: "events"; sessionId: string; events: SessionEvent[] }
   | { type: "event"; event: SessionEvent }
-  | { type: "live"; live: Live };
+  | { type: "live"; live: Live }
+  | { type: "machines"; machines: Machine[] };
 
 export const initialState: State = {
   ready: false,
@@ -55,6 +56,8 @@ export function reducer(state: State, action: Action): State {
         sessions: Object.fromEntries(action.sessions.map((s) => [s.id, s])),
         pending: action.pending ? Object.fromEntries(action.pending.map((a) => [a.id, a.session_id])) : state.pending,
       };
+    case "machines":
+      return { ...state, machines: action.machines };
     case "session":
       // Une réponse HTTP peut arriver après les mises à jour du WebSocket pour la même session :
       // `ifMissing` évite de remplacer un état plus récent par celui de la réponse.

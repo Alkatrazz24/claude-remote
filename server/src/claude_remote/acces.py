@@ -1,0 +1,202 @@
+"""Accès SSH aux machines, depuis le nœud de contact : la clé de l'app, la pose de cette clé avec le mot de
+passe de la machine (une seule fois), et le test de connexion.
+
+- La clé de l'app (`cle_ssh`, ed25519) est créée au premier lancement à côté de la base. Toutes les
+  commandes `ssh` de l'app l'utilisent, en plus des clés habituelles du compte.
+- Poser la clé : on se connecte une fois avec le mot de passe, on ajoute la clé publique de l'app à
+  `~/.ssh/authorized_keys`, et le mot de passe est oublié. Rien n'est gardé.
+- Clés d'hôte : la première connexion à une machine enregistre sa clé dans `~/.ssh/known_hosts` (comme
+  `ssh` avec `StrictHostKeyChecking=accept-new`). Ensuite, une clé différente bloque tout, avant que le
+  mot de passe ne parte.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import os
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+import asyncssh
+
+from .models import Machine, MachineCheck
+from .relay import ssh_destination
+
+# Ajoute la clé lue sur l'entrée standard, sans doublon, avec les droits attendus par sshd.
+POSE_CLE = (
+    "umask 077; mkdir -p ~/.ssh && k=$(cat) && touch ~/.ssh/authorized_keys && "
+    '(grep -qxF "$k" ~/.ssh/authorized_keys || printf \'%s\\n\' "$k" >> ~/.ssh/authorized_keys)'
+)
+# Versions de claude-remote et de Claude Code sur la machine ; « absent » si l'un manque.
+VERSIONS = "claude-remote --version 2>/dev/null || echo absent; claude --version 2>/dev/null || echo absent"
+
+
+class AccesError(Exception):
+    pass
+
+
+@dataclass
+class Acces:
+    """Ce qu'il faut à l'API pour joindre les machines : la commande ssh complète (`ssh_app`), la clé de
+    l'app et le fichier des clés d'hôte."""
+
+    ssh: list[str]
+    cle: Path
+    known_hosts: Path | None = None
+
+
+def cle_app(dossier: str | Path) -> Path:
+    """La clé privée de l'app, créée si besoin (et sa clé publique, `.pub`)."""
+    privee = Path(dossier) / "cle_ssh"
+    if not privee.is_file():
+        privee.parent.mkdir(parents=True, exist_ok=True)
+        cle = asyncssh.generate_private_key("ssh-ed25519", comment="claude-remote")
+        cle.write_private_key(str(privee))
+        with contextlib.suppress(OSError):  # sous Windows, les droits POSIX n'ont pas de sens
+            os.chmod(privee, 0o600)
+        cle.write_public_key(str(privee) + ".pub")
+    return privee
+
+
+def cle_publique(privee: Path) -> str:
+    return Path(str(privee) + ".pub").read_text().strip()
+
+
+def ssh_app(ssh: Sequence[str], cle: Path | None) -> list[str]:
+    """La commande ssh de l'app : celle de la personne, plus la clé de l'app et l'acceptation de la clé
+    d'hôte à la première connexion (une clé qui change reste refusée)."""
+    extra = ["-i", str(cle)] if cle is not None else []
+    return [*ssh, *extra, "-o", "StrictHostKeyChecking=accept-new"]
+
+
+def rebond(machine: Machine, lookup: Callable[[str], Machine | None]) -> str | None:
+    """Le rebond d'une machine : le sien, sinon la cible de son serveur."""
+    if machine.ssh_via:
+        return machine.ssh_via
+    if machine.parent_id:
+        parent = lookup(machine.parent_id)
+        if parent is not None and parent.ssh_target:
+            return parent.ssh_target
+    return None
+
+
+def decouper(dest: str) -> tuple[str | None, str, int]:
+    """`utilisateur@hôte[:port]` → (utilisateur, hôte, port)."""
+    user, _, reste = dest.rpartition("@")
+    hote, port = reste, 22
+    if reste.startswith("["):  # [IPv6]:port
+        h, _, p = reste[1:].partition("]")
+        hote, port = h, int(p[1:]) if p.startswith(":") else 22
+    elif reste.count(":") == 1:
+        h, _, p = reste.partition(":")
+        hote, port = h, int(p)
+    return (user or None), hote, port
+
+
+async def verifier(ssh: Sequence[str], machine: Machine, via: str | None, secondes: float = 20) -> MachineCheck:
+    """Se connecte avec les clés (jamais de mot de passe) et lit les versions installées."""
+    if not machine.ssh_target:
+        return MachineCheck(ok=False, erreur="pas de cible SSH")
+    cmd = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
+    if via:
+        cmd += ["-J", via]
+    cmd += ["--", ssh_destination(machine.ssh_target), VERSIONS]
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        )
+    except OSError as exc:
+        return MachineCheck(ok=False, erreur=f"impossible de lancer {cmd[0]} : {exc.strerror or exc}")
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), secondes)
+    except TimeoutError:
+        proc.kill()
+        return MachineCheck(ok=False, erreur="pas de réponse de la machine")
+    if proc.returncode != 0:
+        lignes = [x for x in err.decode(errors="replace").splitlines() if x.strip()]
+        return MachineCheck(ok=False, erreur=lignes[-1] if lignes else f"ssh a échoué (code {proc.returncode})")
+    lignes = [x.strip() for x in out.decode(errors="replace").splitlines() if x.strip()]
+    versions = [None if x == "absent" else x for x in [*lignes, "absent", "absent"][:2]]
+    return MachineCheck(ok=True, claude_remote=versions[0], claude_code=versions[1])
+
+
+async def _cle_hote(
+    hote: str, port: int, tunnel: asyncssh.SSHClientConnection | None, known_hosts: Path
+) -> asyncssh.SSHKey:
+    """La clé d'hôte de confiance : celle déjà connue (et la machine doit la présenter), ou, à la première
+    connexion, celle qu'elle présente, enregistrée aussitôt."""
+    connues: Sequence[asyncssh.SSHKey] = ()
+    if known_hosts.is_file():
+        connues = asyncssh.read_known_hosts(str(known_hosts)).match(hote, "", port)[0]
+    algs = sorted({k.get_algorithm() for k in connues}) or ()
+    cle = await asyncssh.get_server_host_key(
+        hote, port, tunnel=tunnel if tunnel is not None else (), server_host_key_algs=algs
+    )
+    if cle is None:
+        raise AccesError(f"{hote} n'a présenté aucune clé d'hôte")
+    if connues:
+        if not any(k.public_data == cle.public_data for k in connues):
+            raise AccesError(
+                f"la clé d'hôte de {hote} a changé depuis la dernière connexion : rien n'est envoyé. "
+                "Vérifie la machine, puis retire l'ancienne clé de known_hosts."
+            )
+        return cle
+    known_hosts.parent.mkdir(parents=True, exist_ok=True)
+    nom = hote if port == 22 else f"[{hote}]:{port}"
+    with known_hosts.open("a") as f:
+        f.write(f"{nom} {cle.export_public_key('openssh').decode().strip()}\n")
+    return cle
+
+
+async def poser_cle(
+    machine: Machine,
+    via: str | None,
+    password: str,
+    cle: Path,
+    known_hosts: Path | None = None,
+    secondes: float = 20,
+) -> None:
+    """Ajoute la clé publique de l'app sur la machine, en se connectant une fois avec son mot de passe.
+    Le rebond, lui, doit déjà accepter la clé de l'app (on pose la clé du serveur avant celle de ses nœuds)."""
+    if not machine.ssh_target:
+        raise AccesError("pas de cible SSH")
+    known_hosts = known_hosts or Path.home() / ".ssh" / "known_hosts"
+    user, hote, port = decouper(machine.ssh_target)
+    tunnel: asyncssh.SSHClientConnection | None = None
+    try:
+        async with asyncio.timeout(secondes):
+            if via:
+                vuser, vhote, vport = decouper(via)
+                vcle = await _cle_hote(vhote, vport, None, known_hosts)
+                tunnel = await asyncssh.connect(
+                    vhote, vport, username=vuser, client_keys=[str(cle)], known_hosts=([vcle], [], []),
+                    agent_path=None,
+                )  # fmt: skip
+            hcle = await _cle_hote(hote, port, tunnel, known_hosts)
+            async with asyncssh.connect(
+                hote,
+                port,
+                tunnel=tunnel if tunnel is not None else (),
+                username=user,
+                password=password,
+                client_keys=None,
+                agent_path=None,
+                known_hosts=([hcle], [], []),
+                preferred_auth=["password", "keyboard-interactive"],
+            ) as conn:
+                r = await conn.run(POSE_CLE, input=cle_publique(cle) + "\n", check=False)
+                if r.exit_status != 0:
+                    raise AccesError(f"la clé n'a pas pu être ajoutée : {str(r.stderr or '').strip() or r.exit_status}")
+    except AccesError:
+        raise
+    except asyncssh.PermissionDenied as exc:
+        raise AccesError("mot de passe refusé" + (" (ou clé de l'app refusée par le rebond)" if via else "")) from exc
+    except TimeoutError as exc:
+        raise AccesError("pas de réponse de la machine") from exc
+    except (OSError, asyncssh.Error) as exc:
+        raise AccesError(f"connexion impossible : {exc}") from exc
+    finally:
+        if tunnel is not None:
+            tunnel.close()

@@ -221,3 +221,24 @@ a.btn.primary { color: var(--panel) }
 .serveur .mono { overflow-wrap: anywhere }
 .back { font-size: .82rem; color: var(--muted); text-decoration: none; padding: 0 8px }
 .back:hover { color: var(--fg) }
+
+/* écran Machines : ajout, clé, test */
+.addm { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); align-items: end; border: 1px solid var(--line); border-radius: 10px; padding: 14px; animation: rise .25s ease-out }
+.addm label { display: flex; flex-direction: column; gap: 4px; font-size: .82rem; color: var(--muted) }
+.addm input, .addm select, .keyform input { border: 1px solid var(--line); border-radius: 7px; padding: 6px 9px; font: inherit; color: var(--fg); background: var(--panel) }
+.addm .note, .addm .formerr { grid-column: 1 / -1 }
+.addm button[type=submit] { justify-self: start }
+.seg { border: 0; padding: 0; margin: 0; display: flex; gap: 12px; align-items: center }
+.seg legend { font-size: .82rem; color: var(--muted); margin-bottom: 4px; padding: 0 }
+.seg label { flex-direction: row; align-items: center; gap: 5px; color: var(--fg); font-size: .9rem }
+.acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end }
+.btn.ghost { background: transparent; color: var(--muted) }
+.branch { color: var(--muted); margin-right: 6px }
+.mnote { font-size: .76rem; margin-top: 3px; animation: rise .2s ease-out }
+.mnote.ok { color: var(--ok) } .mnote.err { color: var(--crit) }
+.keyrow td { background: var(--panel-2) }
+.keyform { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; animation: rise .2s ease-out }
+.keyform label { font-size: .86rem }
+@keyframes rise { from { opacity: 0; transform: translateY(4px) } to { opacity: 1; transform: none } }
+@media (prefers-reduced-motion: reduce) { .addm, .mnote, .keyform { animation: none } }
+.nowrap { white-space: nowrap }

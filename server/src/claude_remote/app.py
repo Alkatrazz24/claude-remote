@@ -13,14 +13,19 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
+from .acces import Acces, AccesError, poser_cle, rebond, verifier
 from .manager import SessionError, SessionManager
 from .models import (
     Approval,
     ApprovalAnswer,
     Event,
     ForkCreate,
+    KeyInstall,
     Machine,
+    MachineCheck,
     MachineCreate,
+    MachineKind,
+    MachineRole,
     MessageCreate,
     Session,
     SessionCreate,
@@ -28,10 +33,16 @@ from .models import (
 )
 
 
-def create_app(manager: SessionManager, token: str | None = None, web_dir: str | Path | None = None) -> FastAPI:
+def create_app(
+    manager: SessionManager,
+    token: str | None = None,
+    web_dir: str | Path | None = None,
+    acces: Acces | None = None,
+) -> FastAPI:
     """`token` : mot de passe local de l'interface. Vide = pas d'authentification
     (uniquement pour le développement ; le service installé en définit toujours un).
-    `web_dir` : l'interface construite (`web/dist`), servie à la racine si elle existe."""
+    `web_dir` : l'interface construite (`web/dist`), servie à la racine si elle existe.
+    `acces` : la commande ssh et la clé de l'app, pour poser la clé et verifier les machines."""
 
     app = FastAPI(title="claude-remote", version=__version__)
     store = manager.store
@@ -63,7 +74,59 @@ def create_app(manager: SessionManager, token: str | None = None, web_dir: str |
     async def add_machine(data: MachineCreate) -> Machine:
         if store.get_machine(data.id):
             raise HTTPException(409, f"la machine {data.id} existe déjà")
+        if data.role is MachineRole.RELAY and data.kind is not None and not data.ssh_target:
+            raise HTTPException(422, "indique comment joindre la machine : utilisateur@hôte")
+        if data.parent_id is not None:
+            parent = store.get_machine(data.parent_id)
+            if parent is None or parent.kind is not MachineKind.SERVEUR:
+                raise HTTPException(422, f"{data.parent_id} n'est pas un serveur connu")
+            if data.kind is not MachineKind.NOEUD:
+                raise HTTPException(422, "seul un nœud se rattache à un serveur")
+        elif data.kind is MachineKind.NOEUD:
+            raise HTTPException(422, "un nœud se rattache à un serveur")
         return store.add_machine(Machine(**data.model_dump()))
+
+    @app.delete("/api/machines/{machine_id}", status_code=204, dependencies=api)
+    async def delete_machine(machine_id: str) -> None:
+        m = _machine(machine_id)
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "le nœud de contact ne se retire pas")
+        if any(x.parent_id == machine_id for x in store.list_machines()):
+            raise HTTPException(409, f"des nœuds sont rattachés à {machine_id} : retire-les d'abord")
+        if any(s.machine_id == machine_id for s in store.list_sessions()):
+            raise HTTPException(409, f"des sessions ont tourné sur {machine_id} : elle reste pour l'historique")
+        store.delete_machine(machine_id)
+
+    def _machine(machine_id: str) -> Machine:
+        m = store.get_machine(machine_id)
+        if m is None:
+            raise HTTPException(404, f"machine inconnue : {machine_id}")
+        return m
+
+    def _acces() -> Acces:
+        if acces is None:
+            raise HTTPException(503, "accès SSH non configuré sur ce serveur")
+        return acces
+
+    @app.post("/api/machines/{machine_id}/test", dependencies=api)
+    async def test_machine(machine_id: str) -> MachineCheck:
+        m, a = _machine(machine_id), _acces()
+        if m.role is MachineRole.CONTACT:
+            return MachineCheck(ok=True, claude_remote=__version__, claude_code=m.claude_code_version)
+        r = await verifier(a.ssh, m, rebond(m, store.get_machine))
+        if r.ok:
+            store.set_machine_seen(m.id, r.claude_code)
+        return r
+
+    @app.post("/api/machines/{machine_id}/cle", status_code=204, dependencies=api)
+    async def install_key(machine_id: str, data: KeyInstall) -> None:
+        m, a = _machine(machine_id), _acces()
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "le nœud de contact n'a pas besoin de clé")
+        try:
+            await poser_cle(m, rebond(m, store.get_machine), data.password, a.cle, a.known_hosts)
+        except AccesError as exc:
+            raise HTTPException(502, str(exc)) from exc
 
     @app.get("/api/sessions", dependencies=api)
     async def list_sessions() -> list[Session]:

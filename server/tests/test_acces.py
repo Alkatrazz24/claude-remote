@@ -1,0 +1,213 @@
+"""Accès SSH : clé de l'app, pose de la clé avec le mot de passe, test de connexion, rebond par le serveur.
+
+La pose de clé tourne contre un vrai serveur SSH (asyncssh) sur la boucle locale, qui exécute la commande
+reçue dans un `sh` dont le dossier personnel est temporaire.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import sys
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import asyncssh
+import httpx
+import pytest
+
+from claude_remote.acces import (
+    Acces,
+    AccesError,
+    cle_app,
+    cle_publique,
+    decouper,
+    poser_cle,
+    rebond,
+    ssh_app,
+    verifier,
+)
+from claude_remote.app import create_app
+from claude_remote.manager import SessionManager
+from claude_remote.models import Machine, MachineKind, MachineRole
+from claude_remote.runner import FakeRunner
+from claude_remote.store import Store
+
+MOT_DE_PASSE = "bon-mot-de-passe"
+
+# Faux `ssh` pour le test de connexion : répond comme une machine où tout est installé, sauf si la
+# cible contient « refus ».
+FAUX_SSH = r"""
+import sys
+cible = sys.argv[sys.argv.index("--") + 1]
+if "refus" in cible:
+    print(f"{cible}: Permission denied (publickey).", file=sys.stderr)
+    sys.exit(255)
+if "nu" in cible:
+    print("absent"); print("absent")
+else:
+    print("claude-remote 0.1.0"); print("2.1.400 (Claude Code)")
+"""
+
+
+class _Serveur(asyncssh.SSHServer):
+    def begin_auth(self, username: str) -> bool:
+        return True
+
+    def password_auth_supported(self) -> bool:
+        return True
+
+    def validate_password(self, username: str, password: str) -> bool:
+        return password == MOT_DE_PASSE
+
+
+def _executer(maison: Path):  # type: ignore[no-untyped-def]
+    async def processus(p: asyncssh.SSHServerProcess) -> None:  # type: ignore[type-arg]
+        entree = await p.stdin.read()
+        proc = await asyncio.create_subprocess_exec(
+            "sh",
+            "-c",
+            p.command or "",
+            env={"HOME": str(maison), "PATH": "/usr/bin:/bin"},
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        out, err = await proc.communicate(entree.encode())
+        p.stdout.write(out.decode())
+        p.stderr.write(err.decode())
+        p.exit(proc.returncode or 0)
+
+    return processus
+
+
+@pytest.fixture
+async def sshd(tmp_path: Path) -> AsyncIterator[tuple[int, Path]]:
+    maison = tmp_path / "maison"
+    maison.mkdir()
+    cle_hote = asyncssh.generate_private_key("ssh-ed25519")
+    serveur = await asyncssh.listen(
+        "127.0.0.1", 0, server_factory=_Serveur, server_host_keys=[cle_hote], process_factory=_executer(maison)
+    )
+    port = serveur.sockets[0].getsockname()[1]
+    yield port, maison
+    serveur.close()
+    await serveur.wait_closed()
+
+
+def test_cle_app(tmp_path: Path) -> None:
+    cle = cle_app(tmp_path / "donnees")
+    pub = cle_publique(cle)
+    assert pub.startswith("ssh-ed25519 ") and pub.endswith("claude-remote")
+    assert cle_app(tmp_path / "donnees") == cle and cle_publique(cle) == pub  # gardée d'un lancement à l'autre
+    assert ssh_app(["ssh"], cle)[:3] == ["ssh", "-i", str(cle)]
+    assert "StrictHostKeyChecking=accept-new" in ssh_app(["ssh"], cle)
+
+
+def test_decouper() -> None:
+    assert decouper("root@10.0.0.1") == ("root", "10.0.0.1", 22)
+    assert decouper("admin@hote:2222") == ("admin", "hote", 2222)
+    assert decouper("hote") == (None, "hote", 22)
+    assert decouper("root@[fd00::1]:2200") == ("root", "fd00::1", 2200)
+
+
+def test_rebond_par_le_serveur() -> None:
+    serveur = Machine(id="s", name="s", role=MachineRole.RELAY, kind=MachineKind.SERVEUR, ssh_target="root@10.0.0.1")
+    noeud = Machine(id="n", name="n", role=MachineRole.RELAY, kind=MachineKind.NOEUD, ssh_target="root@10.0.0.61")
+    lookup = {"s": serveur}.get
+    assert rebond(noeud.model_copy(update={"parent_id": "s"}), lookup) == "root@10.0.0.1"
+    assert rebond(noeud.model_copy(update={"parent_id": "s", "ssh_via": "root@j"}), lookup) == "root@j"
+    assert rebond(noeud, lookup) is None
+
+
+async def test_poser_la_cle(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    known = tmp_path / "known_hosts"
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+
+    with pytest.raises(AccesError, match="mot de passe refusé"):
+        await poser_cle(m, None, "mauvais", cle, known)
+    assert not (maison / ".ssh" / "authorized_keys").exists()
+
+    await poser_cle(m, None, MOT_DE_PASSE, cle, known)
+    await poser_cle(m, None, MOT_DE_PASSE, cle, known)  # relancée : pas de doublon
+    lignes = (maison / ".ssh" / "authorized_keys").read_text().splitlines()
+    assert lignes == [cle_publique(cle)]
+    assert known.read_text().startswith(f"[127.0.0.1]:{port} ssh-ed25519 ")  # clé d'hôte retenue
+
+    # La machine présente une autre clé d'hôte que celle retenue : rien n'est envoyé.
+    autre = asyncssh.generate_private_key("ssh-ed25519").export_public_key("openssh").decode()
+    known.write_text(f"[127.0.0.1]:{port} {autre}")
+    with pytest.raises(AccesError, match="a changé"):
+        await poser_cle(m, None, MOT_DE_PASSE, cle, known)
+
+
+async def test_poser_la_cle_machine_injoignable(tmp_path: Path) -> None:
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target="root@127.0.0.1:1")
+    with pytest.raises(AccesError, match=r"connexion impossible|pas de réponse"):
+        await poser_cle(m, None, MOT_DE_PASSE, cle_app(tmp_path), tmp_path / "kh", secondes=5)
+
+
+async def test_tester(tmp_path: Path) -> None:
+    faux = tmp_path / "faux_ssh.py"
+    faux.write_text(FAUX_SSH)
+    ssh = [sys.executable, str(faux)]
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target="root@s01")
+    r = await verifier(ssh, m, None)
+    assert r.ok and r.claude_remote == "claude-remote 0.1.0" and r.claude_code == "2.1.400 (Claude Code)"
+    r = await verifier(ssh, m.model_copy(update={"ssh_target": "root@nu"}), None)
+    assert r.ok and r.claude_remote is None and r.claude_code is None
+    r = await verifier(ssh, m.model_copy(update={"ssh_target": "refus@x"}), None)
+    assert not r.ok and "Permission denied" in (r.erreur or "")
+    r = await verifier(["/nulle/part/ssh"], m, None)
+    assert not r.ok and "impossible de lancer" in (r.erreur or "")
+
+
+@pytest.fixture
+async def api(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, Store]]:
+    faux = tmp_path / "faux_ssh.py"
+    faux.write_text(FAUX_SSH)
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    acces = Acces(ssh=[sys.executable, str(faux)], cle=cle_app(tmp_path), known_hosts=tmp_path / "kh")
+    app = create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        yield c, store
+
+
+async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> None:
+    c, store = api
+    serveur = {"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@10.0.0.1"}
+    assert (await c.post("/api/machines", json=serveur)).status_code == 201
+    noeud = {"id": "gpu-1", "name": "gpu-1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "s01"}
+    r = await c.post("/api/machines", json=noeud)
+    assert r.status_code == 201 and r.json()["parent_id"] == "s01"
+
+    for mauvais in (
+        {**noeud, "id": "n2", "parent_id": "gpu-1"},  # un nœud n'est pas un serveur
+        {**noeud, "id": "n3", "parent_id": None},  # un nœud a toujours un serveur
+        {**serveur, "id": "s02", "parent_id": "s01"},  # un serveur ne se rattache à rien
+        {**serveur, "id": "s03", "ssh_target": None},  # sans cible SSH
+    ):
+        assert (await c.post("/api/machines", json=mauvais)).status_code == 422, mauvais
+
+    r = await c.post("/api/machines/gpu-1/test")
+    assert r.json()["ok"] and r.json()["claude_code"] == "2.1.400 (Claude Code)"
+    m = store.get_machine("gpu-1")
+    assert m is not None and m.claude_code_version == "2.1.400 (Claude Code)" and m.last_seen
+
+    assert (await c.delete("/api/machines/s01")).status_code == 409  # gpu-1 y est rattaché
+    assert (await c.delete("/api/machines/poste")).status_code == 409
+    assert (await c.delete("/api/machines/gpu-1")).status_code == 204
+    assert (await c.delete("/api/machines/s01")).status_code == 204
+    assert (await c.delete("/api/machines/s01")).status_code == 404
+    assert (await c.post("/api/machines/poste/cle", json={"password": "x"})).status_code == 409
+
+
+async def test_api_cle_machine_injoignable(api: tuple[httpx.AsyncClient, Store]) -> None:
+    c, _ = api
+    await c.post(
+        "/api/machines", json={"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"}
+    )
+    r = await c.post("/api/machines/s01/cle", json={"password": "x"})
+    assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]

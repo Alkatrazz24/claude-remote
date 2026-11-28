@@ -1,4 +1,4 @@
-import type { Approval, Machine, Session, SessionCreate, SessionEvent } from "./types";
+import type { Approval, Machine, MachineCheck, MachineCreate, Session, SessionCreate, SessionEvent } from "./types";
 
 /** Préfixe des appels. Servie par le mode client (`/s/<serveur>/`), l'interface parle à ce serveur-là ;
  * servie par le serveur lui-même, elle parle à la racine. */
@@ -60,12 +60,17 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
     }
     throw new ApiError(r.status, detail);
   }
+  if (r.status === 204) return undefined as T;
   return (await r.json()) as T;
 }
 
 export const api = {
   health: () => call<{ status: string; version: string; auth: boolean }>("GET", "/api/health"),
   machines: () => call<Machine[]>("GET", "/api/machines"),
+  addMachine: (data: MachineCreate) => call<Machine>("POST", "/api/machines", data),
+  deleteMachine: (id: string) => call<void>("DELETE", `/api/machines/${id}`),
+  testMachine: (id: string) => call<MachineCheck>("POST", `/api/machines/${id}/test`),
+  installKey: (id: string, password: string) => call<void>("POST", `/api/machines/${id}/cle`, { password }),
   sessions: () => call<Session[]>("GET", "/api/sessions"),
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),

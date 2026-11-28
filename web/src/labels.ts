@@ -29,6 +29,14 @@ export const ROLE: Record<Machine["role"], string> = {
   relay: "relais",
 };
 
+/** Le type affiché d'une machine : nœud de contact, serveur ou nœud. */
+export function machineType(m: Machine): string {
+  if (m.role === "contact") return "nœud de contact";
+  if (m.kind === "serveur") return "serveur";
+  if (m.kind === "noeud") return "nœud";
+  return "relais";
+}
+
 // Une couleur stable par machine : le nœud de contact en premier, puis les relais dans l'ordre.
 const PALETTE = ["var(--m1)", "var(--m2)", "var(--m3)", "var(--m4)"];
 export function machineColor(machines: Machine[], id: string): string {
