@@ -143,8 +143,8 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
     }
   }
 
-  async function installKey(id: string) {
-    const pw = password;
+  async function installKey(id: string, parServeur = false) {
+    const pw = parServeur ? undefined : password;
     setPassword("");
     await run(id, async () => {
       await api.installKey(id, pw);
@@ -381,6 +381,11 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                           <button className="btn primary small" type="submit" disabled={!password || busy[m.id]}>
                             Poser la clé
                           </button>
+                          {m.parent_id && (
+                            <button className="btn small" type="button" disabled={busy[m.id]} onClick={() => void installKey(m.id, true)}>
+                              Sans mot de passe, par {machines.find((p) => p.id === m.parent_id)?.name ?? m.parent_id}
+                            </button>
+                          )}
                           <span className="note">Il sert une seule fois, pour ajouter la clé de l'app : il n'est jamais gardé.</span>
                         </form>
                       </td>

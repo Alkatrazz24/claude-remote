@@ -29,6 +29,7 @@ from claude_remote.acces import (
     consigne_atelier,
     decouper,
     poser_cle,
+    poser_cle_par_rebond,
     rebond,
     ssh_app,
     terminal,
@@ -183,9 +184,13 @@ async def test_poser_la_cle(sshd: tuple[int, Path], tmp_path: Path) -> None:
     known = tmp_path / "known_hosts"
     m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
 
-    with pytest.raises(AccesError, match="mot de passe refusé"):
+    with pytest.raises(AccesError, match=r"127\.0\.0\.1 refuse le mot de passe"):
         await poser_cle(m, None, "mauvais", cle, known)
     assert not (maison / ".ssh" / "authorized_keys").exists()
+
+    # Par un rebond qui n'a pas encore la clé de l'app : c'est le rebond qui est nommé, pas le mot de passe.
+    with pytest.raises(AccesError, match=r"le serveur 127\.0\.0\.1 refuse la clé de l.app"):
+        await poser_cle(m, f"root@127.0.0.1:{port}", MOT_DE_PASSE, cle, known)
 
     await poser_cle(m, None, MOT_DE_PASSE, cle, known)
     await poser_cle(m, None, MOT_DE_PASSE, cle, known)  # relancée : pas de doublon
@@ -198,6 +203,40 @@ async def test_poser_la_cle(sshd: tuple[int, Path], tmp_path: Path) -> None:
     known.write_text(f"[127.0.0.1]:{port} {autre}")
     with pytest.raises(AccesError, match="a changé"):
         await poser_cle(m, None, MOT_DE_PASSE, cle, known)
+
+
+async def test_poser_la_cle_par_le_serveur(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    """Sans mot de passe : le serveur joint le nœud avec ses propres clés et y ajoute la clé de l'app."""
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    known = tmp_path / "known_hosts"
+    serveur = f"root@127.0.0.1:{port}"
+    noeud = Machine(id="n", name="n", role=MachineRole.RELAY, ssh_target="root@10.0.0.61")
+
+    # Le serveur n'a pas encore la clé de l'app.
+    with pytest.raises(AccesError, match="refuse la clé de l'app"):
+        await poser_cle_par_rebond(noeud, serveur, cle, known)
+    await poser_cle(
+        Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=serveur), None, MOT_DE_PASSE, cle, known
+    )
+
+    # Le `ssh` du serveur : exécute la commande dans la maison du nœud, et note sa cible.
+    (maison / "bin").mkdir(exist_ok=True)
+    faux = maison / "bin" / "ssh"
+    faux.write_text(
+        '#!/bin/sh\nfor a; do derniere="$a"; done\necho "$@" > "$HOME/appel"\n'
+        'case "$*" in *10.0.0.99*) echo "Permission denied (publickey)." >&2; exit 255;; esac\n'
+        'mkdir -p "$HOME/noeud" && HOME="$HOME/noeud" sh -c "$derniere"\n'
+    )
+    faux.chmod(0o755)
+    await poser_cle_par_rebond(noeud, serveur, cle, known)
+    await poser_cle_par_rebond(noeud, serveur, cle, known)  # relancée : pas de doublon
+    assert (maison / "noeud" / ".ssh" / "authorized_keys").read_text().splitlines() == [cle_publique(cle)]
+    assert "BatchMode=yes" in (maison / "appel").read_text() and "root@10.0.0.61" in (maison / "appel").read_text()
+
+    # Le serveur ne joint pas le nœud avec ses clés : on demande le mot de passe.
+    with pytest.raises(AccesError, match="donne le mot de passe du nœud"):
+        await poser_cle_par_rebond(noeud.model_copy(update={"ssh_target": "root@10.0.0.99"}), serveur, cle, known)
 
 
 async def test_poser_la_cle_machine_injoignable(tmp_path: Path) -> None:
@@ -287,6 +326,12 @@ async def test_api_cle_machine_injoignable(api: tuple[httpx.AsyncClient, Store])
     )
     r = await c.post("/api/machines/s01/cle", json={"password": "x"})
     assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]
+    # Sans mot de passe, il faut un serveur par où passer.
+    assert (await c.post("/api/machines/s01/cle", json={})).status_code == 422
+    noeud = {"id": "n1", "name": "n1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "s01"}
+    await c.post("/api/machines", json=noeud)
+    r = await c.post("/api/machines/n1/cle", json={})
+    assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]  # le serveur, injoignable ici
 
 
 async def _lire_jusqu_a(ws, attendu: str) -> str:  # type: ignore[no-untyped-def]

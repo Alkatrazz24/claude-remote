@@ -133,9 +133,10 @@ class MachineCheck(BaseModel):
 
 
 class KeyInstall(BaseModel):
-    """Poser la clé SSH de l'app sur une machine : le mot de passe ne sert qu'une fois et n'est jamais gardé."""
+    """Poser la clé SSH de l'app sur une machine : le mot de passe ne sert qu'une fois et n'est jamais gardé.
+    Sans mot de passe, sur un nœud : la clé est posée depuis son serveur, avec les clés du serveur."""
 
-    password: str = Field(min_length=1, max_length=1024)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
 
 
 class Service(BaseModel):

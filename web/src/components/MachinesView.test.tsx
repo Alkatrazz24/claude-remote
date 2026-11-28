@@ -80,6 +80,11 @@ test("sur la ligne d'une machine : poser la clé, terminal, installer", async ()
   expect(key).toHaveBeenCalledWith("gpu-1", "secret");
   expect(await screen.findByText(/clé posée · joignable · claude-remote 0.1.0 · Claude Code 2.1.400/)).toBeInTheDocument();
 
+  // Un nœud qui refuse les mots de passe : la clé passe par son serveur.
+  await userEvent.click(screen.getAllByRole("button", { name: "Poser la clé" })[1] as HTMLElement);
+  await userEvent.click(screen.getByRole("button", { name: "Sans mot de passe, par s01" }));
+  expect(key).toHaveBeenLastCalledWith("gpu-1", undefined);
+
   // Terminal de secours : pour les machines jointes par SSH, pas pour le poste.
   expect(screen.getByRole("link", { name: "Terminal de gpu-1" })).toHaveAttribute("href", "#/terminal/gpu-1");
   expect(screen.queryByRole("link", { name: "Terminal de poste" })).toBeNull();

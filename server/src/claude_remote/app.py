@@ -31,6 +31,7 @@ from .acces import (
     lire_atelier,
     lire_services,
     poser_cle,
+    poser_cle_par_rebond,
     rebond,
     supprimer_atelier,
     terminal,
@@ -195,8 +196,14 @@ def create_app(
         m, a = _machine(machine_id), _acces()
         if m.role is MachineRole.CONTACT:
             raise HTTPException(409, "le nœud de contact n'a pas besoin de clé")
+        via = rebond(m, store.get_machine)
         try:
-            await poser_cle(m, rebond(m, store.get_machine), data.password, a.cle, a.known_hosts)
+            if data.password is not None:
+                await poser_cle(m, via, data.password, a.cle, a.known_hosts)
+            elif via:
+                await poser_cle_par_rebond(m, via, a.cle, a.known_hosts)
+            else:
+                raise HTTPException(422, "mot de passe requis : cette machine n'a pas de serveur par où passer")
         except AccesError as exc:
             raise HTTPException(502, str(exc)) from exc
 
