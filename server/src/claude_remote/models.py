@@ -43,6 +43,8 @@ class EventType(StrEnum):
     ERROR = "error"
     LAUNCH_REQUEST = "launch_request"  # l'orchestrateur propose une sous-session, l'utilisateur décide
     LAUNCH_DECISION = "launch_decision"  # décision de l'utilisateur sur une proposition
+    PERMISSION_REQUEST = "permission_request"  # un outil attend l'accord de l'utilisateur (jalon 5)
+    PERMISSION_DECISION = "permission_decision"  # sa réponse : autorisé ou refusé
 
 
 class Machine(BaseModel):
@@ -114,10 +116,10 @@ class ApprovalDecision(StrEnum):
 
 
 class Approval(BaseModel):
-    """Une demande d'accord. Jalon 4 : seulement le lancement d'une sous-session (kind « launch »)."""
+    """Une demande d'accord : lancer une sous-session (kind « launch ») ou utiliser un outil (kind « tool »)."""
 
     id: int
-    session_id: str  # la session qui demande (l'orchestrateur)
+    session_id: str  # la session qui demande
     kind: str
     details: dict[str, Any]
     decision: ApprovalDecision | None = None

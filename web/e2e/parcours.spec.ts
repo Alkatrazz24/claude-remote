@@ -119,3 +119,28 @@ test("un fork montre l'historique copié de sa session d'origine", async ({ page
   await expect(history).toContainText("md0 est sain");
   await expect(history).not.toContainText("Lance une sous-session"); // ajouté après le fork
 });
+
+test("une commande à risque attend ton accord, puis s'exécute", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel(/Message à/).fill("Installe htop");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+
+  const card = page.getByRole("group", { name: "Demande d'accord : installation ou mise à jour de paquets" });
+  await expect(card).toContainText("dnf install -y htop");
+  await expect(page.locator(".head .pill")).toHaveText("attend ton accord");
+  await expect(page.getByText("Installé : htop-3.3.0")).toHaveCount(0); // rien avant la réponse
+
+  await card.getByRole("button", { name: "Autoriser" }).click();
+  await expect(page.locator("[data-permission]").last()).toContainText("Autorisé par toi");
+  await expect(page.getByText("Installé : htop-3.3.0")).toBeVisible();
+  await expect(page.getByText("C'est fait.")).toBeVisible();
+});
+
+test("une commande irréversible est refusée sans même demander", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel(/Message à/).fill("Formate le disque sdb");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText(/Refusé par claude-remote : claude-remote a bloqué Bash : formatage/)).toBeVisible();
+  await expect(page.getByText("ne doit jamais s'afficher")).toHaveCount(0);
+  await expect(page.locator("[data-permission]")).toHaveCount(1); // seulement celle du test précédent
+});

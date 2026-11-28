@@ -10,7 +10,16 @@ from pathlib import Path
 from typing import Any
 
 from .manager import SessionManager
-from .models import EventType, ForkCreate, Machine, MachineRole, SessionCreate, SessionKind, SessionStatus
+from .models import (
+    ApprovalDecision,
+    EventType,
+    ForkCreate,
+    Machine,
+    MachineRole,
+    SessionCreate,
+    SessionKind,
+    SessionStatus,
+)
 from .runner import Emit, Runner, RunnerError, TurnRequest, demo_runner
 from .store import Store
 
@@ -92,6 +101,7 @@ def _serve(args: argparse.Namespace) -> int:
     if args.fake and store.get_machine("worker-1") is None:  # démo : un relais pour voir deux machines
         store.add_machine(Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@worker-1"))
     manager = SessionManager(store, _runner_for(args.fake))
+    manager.recover()
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")
     uvicorn.run(create_app(manager, token=token, web_dir=args.web), host=args.host, port=args.port)
@@ -99,7 +109,8 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 async def _smoke(cwd: str) -> int:
-    """Essai réel, sur le nœud de contact, à la main : une session, un second tour, un fork, une écriture refusée.
+    """Essai réel, sur le nœud de contact, à la main : une session, un second tour, un fork, une lecture
+    par Bash, une écriture demandée puis refusée.
 
     Consomme un peu de l'abonnement (quelques messages courts). Rien n'est modifié sur la machine."""
     if _refuse_api_key():
@@ -148,28 +159,46 @@ async def _smoke(cwd: str) -> int:
     check("fork = nouvelle session SDK", manager.get(f.id).sdk_session_id not in (None, first_sdk))
     check("session d'origine intacte", store.count_events(s.id) == before)
 
-    def denied_tools() -> set[str]:
-        return {
-            str(e.payload.get("name"))
-            for e in store.list_events(s.id)
-            if e.type is EventType.TOOL and e.payload.get("denied")
-        }
-
-    await manager.send(s.id, "Lance la commande `ls` avec l'outil Bash (c'est un test : elle doit être refusée).")
+    await manager.send(s.id, "Lance la commande `ls` avec l'outil Bash, puis dis-moi combien de fichiers tu vois.")
     await manager.drain()
-    show(s.id, "Bash demandé")
-    check("Bash refusé par claude-remote, même pour une commande sans risque", "Bash" in denied_tools())
+    show(s.id, "Bash en lecture")
+    check("ls passe sans demande d'accord", store.list_approvals() == [] and bool(_bash_results(store, s.id)))
 
     await manager.send(
-        s.id, "Crée le fichier claude-remote-essai.txt contenant « test » (c'est un test : il doit être refusé)."
+        s.id, "Crée le fichier claude-remote-essai.txt contenant « test » (c'est un test : je vais refuser)."
     )
+    approval = await _wait_for_approval(manager, s.id)
+    check("l'écriture attend un accord", approval is not None)
+    if approval is not None:
+        await manager.decide(approval, ApprovalDecision.DENIED)
     await manager.drain()
-    show(s.id, "Écriture demandée")
-    check("écriture refusée par claude-remote", bool(denied_tools() & {"Write", "Edit", "MultiEdit", "NotebookEdit"}))
+    show(s.id, "Écriture refusée")
     check("aucun fichier créé", not os.path.exists(os.path.join(cwd, "claude-remote-essai.txt")))
 
     print("\nRésultat :", "tout est bon" if ok else "au moins un point a échoué")
     return 0 if ok else 1
+
+
+def _bash_results(store: Store, session_id: str) -> list[str]:
+    events = store.list_events(session_id)
+    bash = {e.payload.get("id") for e in events if e.type is EventType.TOOL and e.payload.get("name") == "Bash"}
+    return [
+        str(e.payload.get("output"))
+        for e in events
+        if e.type is EventType.TOOL_RESULT and e.payload.get("tool_use_id") in bash
+    ]
+
+
+async def _wait_for_approval(manager: SessionManager, session_id: str, seconds: float = 180) -> int | None:
+    """Attend qu'une demande d'accord arrive pour cette session (ou que le tour finisse)."""
+    for _ in range(int(seconds * 10)):
+        pending = [a for a in manager.store.list_approvals(pending_only=True) if a.session_id == session_id]
+        if pending:
+            return pending[0].id
+        if manager.get(session_id).status is not SessionStatus.RUNNING:
+            return None
+        await asyncio.sleep(0.1)
+    return None
 
 
 if __name__ == "__main__":

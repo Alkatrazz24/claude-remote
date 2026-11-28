@@ -4,13 +4,13 @@ Claude Code tourne sur cette machine avec le compte Claude de la personne qui s'
 connectée (`claude` puis `/login`). L'app ne lit, ne copie et ne transmet jamais ces
 identifiants : c'est Claude Code qui les utilise. Aucune clé d'API n'est employée.
 
-Jalon 2 : seuls les outils de LECTURE sont autorisés. Tout le reste (Bash, écriture
-de fichiers…) est refusé avec une explication, en attendant les demandes d'accord et
-le garde-fou du jalon 5.
+Chaque outil passe d'abord par le garde-fou (`guard.py`, jalon 5) : la lecture passe, ce
+qui modifie la machine attend l'accord de l'utilisateur, l'irréversible est refusé.
 """
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any
@@ -34,6 +34,7 @@ from claude_agent_sdk import (
     tool,
 )
 
+from .guard import classify
 from .models import EventType, SessionKind
 from .runner import (
     LIST_SESSIONS,
@@ -44,11 +45,14 @@ from .runner import (
     RunnerError,
     TurnRequest,
     call_tool,
+    gate,
+    own_tool_names,
     tools_for,
 )
 
-# Outils qui ne modifient rien. Le reste attend le jalon 5 (garde-fou + accord de l'utilisateur).
-READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "TodoWrite"})
+# Une demande d'accord peut attendre longtemps la personne : le hook garde le tour suspendu
+# jusqu'à sa réponse. Au-delà, le hook échoue et on_failure="block" refuse l'outil.
+PERMISSION_TIMEOUT = 24 * 3600.0
 
 # Variables qui feraient passer Claude Code sur une clé d'API facturée au lieu de l'abonnement.
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
@@ -139,14 +143,11 @@ class ClaudeRunner:
         tools = self.sdk_tools(req)
         return {TOOL_SERVER: create_sdk_mcp_server(TOOL_SERVER, tools=tools)} if tools else {}
 
-    def allowed(self, req: TurnRequest) -> frozenset[str]:
-        own = tools_for(req.session.kind) if req.orchestrator is not None else ()
-        return READ_ONLY_TOOLS | {mcp_name(n) for n in own}
-
     def options(self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any) -> ClaudeAgentOptions:
         mode = req.session.permission_mode
         if mode == "acceptEdits":
-            # acceptEdits approuverait les écritures avant notre contrôle : pas avant le jalon 5.
+            # C'est le garde-fou qui applique acceptEdits (écritures dans le dossier de travail) :
+            # Claude Code, lui, reste en mode par défaut pour ne rien approuver avant lui.
             mode = "default"
         role = ROLE_PROMPT.get(req.session.kind)
         return ClaudeAgentOptions(
@@ -160,7 +161,11 @@ class ClaudeRunner:
             # Le rappel can_use_tool ne voit pas tout : Claude Code accepte seul certaines commandes Bash
             # qu'il juge sans risque (relevé avec Claude Code 2.1.319). Le hook PreToolUse, lui, passe
             # avant toute décision : c'est lui qui fait foi. on_failure="block" : un hook en échec bloque.
-            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use], on_failure="block")]},
+            hooks={
+                "PreToolUse": [
+                    HookMatcher(matcher=None, hooks=[pre_tool_use], timeout=PERMISSION_TIMEOUT, on_failure="block")
+                ]
+            },
             # Pas de réglages du disque : aucune règle « allow » ni hook ne contourne notre contrôle.
             setting_sources=[],
             cli_path=self._cli_path,
@@ -171,36 +176,39 @@ class ClaudeRunner:
         if (var := api_key_in_env()) is not None:
             raise RunnerError(f"{var} est défini : claude-remote n'utilise que l'abonnement, jamais une clé d'API")
 
-        async def refuse(tool_name: str, tool_input: dict[str, Any]) -> str:
-            reason = (
-                f"{tool_name} refusé : claude-remote n'autorise encore que la lecture "
-                "(les demandes d'accord arrivent au jalon 5)."
-            )
-            await emit(EventType.TOOL, {"name": tool_name, "input": tool_input, "denied": True, "reason": reason})
-            return reason
-
-        allowed = self.allowed(req)
+        approved: set[str] = set()  # appels autorisés par le hook, pour la seconde barrière
 
         async def pre_tool_use(hook_input: Any, _tool_use_id: str | None, _ctx: HookContext) -> dict[str, Any]:
             tool_name = str(hook_input.get("tool_name", ""))
-            if tool_name in allowed:
-                return {}  # pas d'avis : la suite normale s'applique
-            reason = await refuse(tool_name, dict(hook_input.get("tool_input") or {}))
+            tool_input = dict(hook_input.get("tool_input") or {})
+            refused = await gate(req, tool_name, tool_input, emit)
+            if refused is None:
+                approved.add(_key(tool_name, tool_input))
             return {
                 "hookSpecificOutput": {
                     "hookEventName": "PreToolUse",
-                    "permissionDecision": "deny",
-                    "permissionDecisionReason": reason,
+                    "permissionDecision": "allow" if refused is None else "deny",
+                    "permissionDecisionReason": refused or "autorisé par claude-remote",
                 }
             }
+
+        own = own_tool_names(req.session.kind) if req.orchestrator is not None else frozenset()
 
         async def can_use_tool(
             tool_name: str, tool_input: dict[str, Any], _ctx: ToolPermissionContext
         ) -> PermissionResultAllow | PermissionResultDeny:
-            # Seconde barrière, si jamais un outil passait le hook.
-            if tool_name in allowed:
+            # Seconde barrière, si jamais Claude Code demandait encore : seul ce que le hook a laissé
+            # passer (ou ce que le garde-fou laisse passer seul) est accepté.
+            s = req.session
+            if (
+                tool_name in own
+                or _key(tool_name, tool_input) in approved
+                or classify(tool_name, tool_input, s.permission_mode, s.cwd).decision == "allow"
+            ):
                 return PermissionResultAllow()
-            return PermissionResultDeny(message=await refuse(tool_name, tool_input))
+            message = f"{tool_name} refusé : il n'est pas passé par le garde-fou de claude-remote."
+            await emit(EventType.TOOL, {"name": tool_name, "input": tool_input, "denied": True, "reason": message})
+            return PermissionResultDeny(message=message)
 
         sdk_id: str | None = None
         async for msg in self._query(prompt=req.prompt, options=self.options(req, can_use_tool, pre_tool_use)):
@@ -234,6 +242,10 @@ class ClaudeRunner:
         if sdk_id is None:
             raise RunnerError("Claude Code s'est arrêté sans renvoyer de session (est-il connecté ? lance `claude`)")
         return sdk_id
+
+
+def _key(tool_name: str, tool_input: dict[str, Any]) -> str:
+    return tool_name + json.dumps(tool_input, sort_keys=True, ensure_ascii=False, default=str)
 
 
 def _text(content: str | list[dict[str, Any]] | None) -> str:

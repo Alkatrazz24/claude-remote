@@ -12,7 +12,9 @@ export type EventType =
   | "status"
   | "error"
   | "launch_request"
-  | "launch_decision";
+  | "launch_decision"
+  | "permission_request"
+  | "permission_decision";
 export type PermissionMode = "default" | "plan" | "acceptEdits";
 
 export interface Machine {

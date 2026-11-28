@@ -183,8 +183,8 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
             <textarea id="f-first" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
           </div>
           <p className="note">
-            Pour l'instant Claude ne peut que lire : Bash, l'écriture de fichiers et le reste sont refusés jusqu'aux
-            demandes d'accord.
+            La lecture passe seule. Ce qui modifie la machine attend ton accord ; l'irréversible (formater un
+            disque, effacer une grappe RAID…) est toujours refusé.
           </p>
           {error && (
             <p className="formerr" role="alert">

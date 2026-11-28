@@ -24,7 +24,8 @@ from .models import (
 from .runner import Runner, TurnRequest
 from .store import Store, now
 
-LAUNCH = "launch"
+LAUNCH = "launch"  # lancer une sous-session (jalon 4)
+TOOL = "tool"  # utiliser un outil que le garde-fou ne laisse pas passer seul (jalon 5)
 
 SUB_BRIEF = (
     "Consigne de l'orchestrateur (session « {parent} ») :\n{prompt}\n\n"
@@ -73,6 +74,18 @@ class SessionManager:
         self._tasks: set[asyncio.Task[None]] = set()
         # Messages pour une session occupée (résultat d'une sous-session…), remis à la fin de son tour.
         self._inbox: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+        # Demandes d'accord d'outil en attente : le tour de Claude est suspendu sur ce futur.
+        self._waiting: dict[int, asyncio.Future[ApprovalDecision]] = {}
+
+    def recover(self) -> None:
+        """Au démarrage : un tour coupé par l'arrêt du serveur ne reprendra pas tout seul."""
+        for approval in self.store.list_approvals(pending_only=True):
+            if approval.kind == TOOL:
+                self.store.decide_approval(approval.id, ApprovalDecision.DENIED, by="serveur redémarré")
+        for s in self.store.list_sessions():
+            if s.status in (SessionStatus.RUNNING, SessionStatus.WAITING_APPROVAL):
+                self.store.add_event(s.id, EventType.ERROR, {"message": "Tour interrompu : le serveur a redémarré."})
+                self.store.update_session(s.id, status=SessionStatus.ERROR)
 
     # --- lecture --------------------------------------------------------------------
     def get(self, session_id: str) -> Session:
@@ -203,10 +216,31 @@ class SessionManager:
         )
         return "Résultat transmis à la session principale. Tu peux terminer."
 
+    async def request_permission(
+        self, session_id: str, tool_name: str, tool_input: dict[str, Any], reason: str
+    ) -> bool:
+        """Garde-fou : l'outil attend la réponse de l'utilisateur. Rien ne s'exécute sans elle."""
+        details: dict[str, Any] = {"tool": tool_name, "input": tool_input, "reason": reason}
+        approval = self.store.add_approval(session_id, TOOL, details)
+        future: asyncio.Future[ApprovalDecision] = asyncio.get_running_loop().create_future()
+        self._waiting[approval.id] = future
+        await self._emit(session_id, EventType.PERMISSION_REQUEST, {"approval_id": approval.id, **details})
+        self._set_status(session_id, SessionStatus.WAITING_APPROVAL)
+        try:
+            decision = await future
+        finally:
+            self._waiting.pop(approval.id, None)
+        if self.store.get_session(session_id) is not None:
+            self._set_status(session_id, SessionStatus.RUNNING)
+        return decision is ApprovalDecision.APPROVED
+
     async def decide(self, approval_id: int, decision: ApprovalDecision) -> Approval:
-        """Réponse de l'utilisateur à une proposition de sous-session."""
-        if self.store.get_approval(approval_id) is None:
+        """Réponse de l'utilisateur à une demande d'accord (sous-session ou outil)."""
+        approval = self.store.get_approval(approval_id)
+        if approval is None:
             raise SessionError(404, f"demande inconnue : {approval_id}")
+        if approval.kind == TOOL:
+            return await self._decide_tool(approval, decision)
         decided = self.store.decide_approval(approval_id, decision)
         if decided is None:
             raise SessionError(409, "cette demande a déjà reçu une réponse")
@@ -227,6 +261,24 @@ class SessionManager:
         result = self.store.get_approval(approval_id)
         assert result is not None
         return result
+
+    async def _decide_tool(self, approval: Approval, decision: ApprovalDecision) -> Approval:
+        future = self._waiting.get(approval.id)
+        if approval.decision is None and future is None:
+            # Plus personne n'attend (tour arrêté) : on le note, sans rien débloquer.
+            self.store.decide_approval(approval.id, ApprovalDecision.DENIED, by="tour arrêté")
+            raise SessionError(409, "cette demande n'attend plus : le tour de Claude s'est arrêté")
+        decided = self.store.decide_approval(approval.id, decision)
+        if decided is None:
+            raise SessionError(409, "cette demande a déjà reçu une réponse")
+        await self._emit(
+            approval.session_id,
+            EventType.PERMISSION_DECISION,
+            {"approval_id": approval.id, "decision": decision.value},
+        )
+        if future is not None and not future.done():
+            future.set_result(decision)
+        return decided
 
     async def _create_sub(self, parent: Session, d: dict[str, Any]) -> Session:
         session = self.store.add_session(

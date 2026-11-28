@@ -40,3 +40,10 @@ test("les propositions en attente sont suivies, même pour une session pas encor
   s = reducer(s, { type: "event", event: ev(2, "launch_decision", { approval_id: 4, decision: "denied" }, "p") });
   expect(s.pending).toEqual({});
 });
+
+test("les demandes d'accord d'outil sont suivies aussi", () => {
+  let s = reducer(initialState, { type: "event", event: ev(1, "permission_request", { approval_id: 7 }, "x") });
+  expect(s.pending).toEqual({ 7: "x" });
+  s = reducer(s, { type: "event", event: ev(2, "permission_decision", { approval_id: 7, decision: "approved" }, "x") });
+  expect(s.pending).toEqual({});
+});
