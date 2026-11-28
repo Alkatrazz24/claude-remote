@@ -64,12 +64,20 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
+async function call<T>(
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<T> {
   const headers: Record<string, string> = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const r = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(BASE + path, {
+    method,
+    headers,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
   if (!r.ok) {
     let detail = r.statusText;
     try {
@@ -86,61 +94,140 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
 export const api = {
-  health: () => call<{ status: string; version: string; auth: boolean }>("GET", "/api/health"),
+  health: () =>
+    call<{ status: string; version: string; auth: boolean }>(
+      "GET",
+      "/api/health",
+    ),
   machines: () => call<Machine[]>("GET", "/api/machines"),
-  addMachine: (data: MachineCreate) => call<Machine>("POST", "/api/machines", data),
+  addMachine: (data: MachineCreate) =>
+    call<Machine>("POST", "/api/machines", data),
   deleteMachine: (id: string) => call<void>("DELETE", `/api/machines/${id}`),
-  testMachine: (id: string) => call<MachineCheck>("POST", `/api/machines/${id}/test`),
+  testMachine: (id: string) =>
+    call<MachineCheck>("POST", `/api/machines/${id}/test`),
   // Clé publique SSH de l'app, à poser soi-même sur une machine.
   cle: () => call<{ publique: string }>("GET", "/api/cle"),
   /** Sans mot de passe (nœud) : la clé est posée depuis son serveur, avec les clés du serveur. */
-  installKey: (id: string, password?: string) => call<void>("POST", `/api/machines/${id}/cle`, password ? { password } : {}),
+  installKey: (id: string, password?: string) =>
+    call<void>("POST", `/api/machines/${id}/cle`, password ? { password } : {}),
   sessions: () => call<Session[]>("GET", "/api/sessions"),
-  events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
+  events: (id: string, after = 0) =>
+    call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),
   tree: () => call<SessionNode[]>("GET", "/api/sessions/tree"),
   // Session principale sur le nœud de contact, mise en place d'un coup (ou celle déjà ouverte).
-  principal: (data: { prompt?: string; cwd?: string; reglages?: Partial<Reglages> } = {}) =>
-    call<Session>("POST", "/api/principal", data),
-  send: (id: string, text: string) => call<Session>("POST", `/api/sessions/${id}/messages`, { text }),
-  approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
+  principal: (
+    data: { prompt?: string; cwd?: string; reglages?: Partial<Reglages> } = {},
+  ) => call<Session>("POST", "/api/principal", data),
+  send: (id: string, text: string) =>
+    call<Session>("POST", `/api/sessions/${id}/messages`, { text }),
+  approvals: (pending = false) =>
+    call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>
     call<Approval>("POST", `/api/approvals/${id}`, { decision }),
   // Services systemd, conteneurs et ports en écoute d'une machine (lecture seule, par SSH).
-  services: (id: string) => call<Services>("GET", `/api/machines/${id}/services`),
+  services: (id: string) =>
+    call<Services>("GET", `/api/machines/${id}/services`),
   // Agents, skills et documentation Claude Code d'un serveur ou d'un nœud (dans son ~/.claude, par SFTP).
   atelier: (id: string) => call<Atelier>("GET", `/api/machines/${id}/atelier`),
-  saveAtelier: (id: string, genre: AtelierGenre, nom: string, contenu: string) =>
-    call<void>("PUT", `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`, { contenu }),
+  saveAtelier: (
+    id: string,
+    genre: AtelierGenre,
+    nom: string,
+    contenu: string,
+  ) =>
+    call<void>(
+      "PUT",
+      `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`,
+      { contenu },
+    ),
   deleteAtelier: (id: string, genre: AtelierGenre, nom: string) =>
-    call<void>("DELETE", `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`),
+    call<void>(
+      "DELETE",
+      `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`,
+    ),
   saveDocumentation: (id: string, contenu: string) =>
     call<void>("PUT", `/api/machines/${id}/atelier/documentation`, { contenu }),
-  askAtelier: (id: string, genre: AtelierGenre | "documentation", nom: string | null, consigne: string) =>
-    call<Session>("POST", `/api/machines/${id}/atelier/demande`, { genre, nom, consigne }),
+  askAtelier: (
+    id: string,
+    genre: AtelierGenre | "documentation",
+    nom: string | null,
+    consigne: string,
+  ) =>
+    call<Session>("POST", `/api/machines/${id}/atelier/demande`, {
+      genre,
+      nom,
+      consigne,
+    }),
   // Catalogue « Plugins et skills » : la banque de l'app, ce qui est installé où, l'installation en lot.
   catalogue: () => call<Catalogue>("GET", "/api/catalogue"),
   saveCatalogue: (genre: "skills" | "agents", nom: string, contenu: string) =>
-    call<CatalogueElement>("PUT", `/api/catalogue/${genre}/${encodeURIComponent(nom)}`, { contenu }),
+    call<CatalogueElement>(
+      "PUT",
+      `/api/catalogue/${genre}/${encodeURIComponent(nom)}`,
+      { contenu },
+    ),
   deleteCatalogue: (genre: "skills" | "agents", nom: string) =>
     call<void>("DELETE", `/api/catalogue/${genre}/${encodeURIComponent(nom)}`),
-  importCatalogue: (genre: "skills" | "agents", nom: string, machineId: string) =>
-    call<CatalogueElement>("POST", `/api/catalogue/${genre}/${encodeURIComponent(nom)}/importer/${machineId}`),
+  importCatalogue: (
+    genre: "skills" | "agents",
+    nom: string,
+    machineId: string,
+  ) =>
+    call<CatalogueElement>(
+      "POST",
+      `/api/catalogue/${genre}/${encodeURIComponent(nom)}/importer/${machineId}`,
+    ),
   // Agents communs et leurs variantes par serveur (posées sur le serveur, et ses nœuds si demandé).
   agents: () => call<AgentCommun[]>("GET", "/api/agents"),
-  saveVariante: (nom: string, serveur: string, consignes: string, noeuds: boolean) =>
-    call<ResultatInstallation[]>("PUT", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`, { consignes, noeuds }),
+  saveVariante: (
+    nom: string,
+    serveur: string,
+    consignes: string,
+    noeuds: boolean,
+  ) =>
+    call<ResultatInstallation[]>(
+      "PUT",
+      `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`,
+      { consignes, noeuds },
+    ),
   deleteVariante: (nom: string, serveur: string) =>
-    call<ResultatInstallation[]>("DELETE", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`),
-  appliquerAgent: (nom: string) => call<ResultatInstallation[]>("POST", `/api/agents/${encodeURIComponent(nom)}/appliquer`),
+    call<ResultatInstallation[]>(
+      "DELETE",
+      `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`,
+    ),
+  appliquerAgent: (nom: string) =>
+    call<ResultatInstallation[]>(
+      "POST",
+      `/api/agents/${encodeURIComponent(nom)}/appliquer`,
+    ),
   relireVariante: (nom: string, serveur: string) =>
-    call<Variante>("POST", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/relire`),
+    call<Variante>(
+      "POST",
+      `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/relire`,
+    ),
   demandeVariante: (nom: string, serveur: string, consigne: string) =>
-    call<Session>("POST", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/demande`, { consigne }),
-  inventaire: (id: string) => call<Inventaire>("GET", `/api/machines/${id}/inventaire`),
-  installer: (genre: GenreCatalogue, nom: string, machines: string[], dossier: string | null) =>
-    call<ResultatInstallation[]>("POST", "/api/catalogue/installer", { genre, nom, machines, dossier }),
-  fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
+    call<Session>(
+      "POST",
+      `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/demande`,
+      { consigne },
+    ),
+  inventaire: (id: string) =>
+    call<Inventaire>("GET", `/api/machines/${id}/inventaire`),
+  installer: (
+    genre: GenreCatalogue,
+    nom: string,
+    machines: string[],
+    dossier: string | null,
+  ) =>
+    call<ResultatInstallation[]>("POST", "/api/catalogue/installer", {
+      genre,
+      nom,
+      machines,
+      dossier,
+    }),
+  fork: (id: string, prompt?: string) =>
+    call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 
 export function wsUrl(): string {
@@ -151,7 +238,12 @@ export function wsUrl(): string {
 
 /** Canal du terminal de secours d'une machine, à la taille donnée (colonnes × lignes) ; avec `action`, la
  * connexion de Claude Code ou son installation à la place du shell (possible aussi sur le nœud de contact). */
-export function terminalUrl(machineId: string, cols: number, rows: number, action?: TerminalAction): string {
+export function terminalUrl(
+  machineId: string,
+  cols: number,
+  rows: number,
+  action?: TerminalAction,
+): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams({ cols: String(cols), rows: String(rows) });
   if (action) q.set("action", action);
@@ -161,7 +253,11 @@ export function terminalUrl(machineId: string, cols: number, rows: number, actio
 }
 
 /** Canal de l'installation de claude-remote sur une machine, sans interaction (sortie en direct). */
-export function installerUrl(machineId: string, conteneur: boolean, dossier: string): string {
+export function installerUrl(
+  machineId: string,
+  conteneur: boolean,
+  dossier: string,
+): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const q = new URLSearchParams();
   if (conteneur) q.set("conteneur", "true");
