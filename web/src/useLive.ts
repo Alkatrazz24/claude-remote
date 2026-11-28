@@ -39,6 +39,7 @@ export function useLive(enabled: boolean, onUnauthorized: () => void) {
       ws.onmessage = (m) => {
         const msg = JSON.parse(String(m.data)) as LiveMessage;
         if (msg.type === "session") dispatch({ type: "session", session: msg.session });
+        else if (msg.type === "sessions_deleted") dispatch({ type: "deleted", ids: msg.ids });
         else dispatch({ type: "event", event: msg.event });
       };
       ws.onclose = (ev) => {

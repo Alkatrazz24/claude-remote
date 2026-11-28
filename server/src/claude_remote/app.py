@@ -631,6 +631,11 @@ def create_app(
     async def get_session(session_id: str) -> Session:
         return manager.get(session_id)
 
+    @app.delete("/api/sessions/{session_id}", dependencies=api)
+    async def delete_session(session_id: str) -> dict[str, list[str]]:
+        """Supprime la session et ses descendantes ; renvoie les identifiants supprimés."""
+        return {"supprimees": manager.delete(session_id)}
+
     @app.get("/api/sessions/{session_id}/events", dependencies=api)
     async def list_events(session_id: str, after: Annotated[int, Query(ge=0)] = 0) -> list[Event]:
         manager.get(session_id)

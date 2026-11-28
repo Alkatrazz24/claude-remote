@@ -308,6 +308,16 @@ class Store:
         rows = self._db.execute("SELECT * FROM sessions ORDER BY created_at, rowid").fetchall()
         return [_session(r) for r in rows]
 
+    def delete_sessions(self, ids: list[str]) -> None:
+        """Supprime des sessions avec leurs événements et demandes d'accord."""
+        if not ids:
+            return
+        marks = ",".join("?" * len(ids))
+        with self._lock, self._db:
+            self._db.execute(f"DELETE FROM events WHERE session_id IN ({marks})", ids)
+            self._db.execute(f"DELETE FROM approvals WHERE session_id IN ({marks})", ids)
+            self._db.execute(f"DELETE FROM sessions WHERE id IN ({marks})", ids)
+
     def update_session(self, session_id: str, **fields: Any) -> Session:
         allowed = {"status", "sdk_session_id", "title"}
         unknown = set(fields) - allowed
