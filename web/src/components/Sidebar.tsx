@@ -16,6 +16,7 @@ interface Props {
 
 export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Props) {
   const current = (r: string) => (route === r ? { "aria-current": true as const } : {});
+  const serveurs = machines.filter((m) => m.kind === "serveur");
   return (
     <aside>
       <div className="brand">
@@ -30,6 +31,20 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
       <a className="newsess" href="#/nouvelle" {...current("nouvelle")}>
         <span aria-hidden="true">+</span>Nouvelle session
       </a>
+      {serveurs.length > 0 && (
+        <div>
+          <div className="sec-t">Environnements</div>
+          <nav className="nav envs" aria-label="Environnements">
+            {serveurs.map((m) => (
+              <a key={m.id} href={`#/env/${m.id}`} {...(route.split("/")[1] === m.id && route.startsWith("env/") ? { "aria-current": true as const } : {})}>
+                <span className="mdot" style={{ background: machineColor(machines, m.id) }} />
+                <span className="t">{m.name}</span>
+                <small>{machines.filter((n) => n.parent_id === m.id).length} nœuds</small>
+              </a>
+            ))}
+          </nav>
+        </div>
+      )}
       <div>
         <div className="sec-t">Sessions</div>
         <nav className="nav" aria-label="Sessions">
