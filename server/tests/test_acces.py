@@ -22,6 +22,7 @@ from websockets.exceptions import ConnectionClosed
 from claude_remote.acces import (
     Acces,
     AccesError,
+    analyser_services,
     chemin_atelier,
     cle_app,
     cle_publique,
@@ -103,7 +104,7 @@ def _executer(maison: Path):  # type: ignore[no-untyped-def]
             "sh",
             "-c",
             p.command or "",
-            env={"HOME": str(maison), "PATH": "/usr/bin:/bin"},
+            env={"HOME": str(maison), "PATH": f"{maison}/bin:/usr/bin:/bin"},
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -440,3 +441,69 @@ def test_consigne_atelier() -> None:
     assert "/home/ali/.claude/CLAUDE.md" in consigne_atelier("documentation", None, "x", "/home/ali/")
     with pytest.raises(AccesError):
         chemin_atelier("agents", "../x")
+
+
+UNITES = """\
+  chronyd.service            loaded    active   running NTP client/server
+● grafana-server.service     loaded    failed   failed  Grafana instance
+  prometheus.service         loaded    active   running Prometheus
+  ghost.service              not-found inactive dead    ghost.service
+  getty@tty1.service         loaded    active   running Getty on tty1
+"""
+FICHIERS = """\
+chronyd.service          enabled  enabled
+grafana-server.service   enabled  enabled
+prometheus.service       enabled  enabled
+node_exporter.service    disabled enabled
+getty@.service           enabled  enabled
+dbus.service             static   -
+"""
+CONTENEURS = "podman\tloki\tdocker.io/grafana/loki:3\tUp 2 hours\n"
+PORTS = "LISTEN 0 4096 0.0.0.0:3000 0.0.0.0:*\nLISTEN 0 4096 [::]:9090 [::]:*\n"
+
+
+def test_analyser_services() -> None:
+    sortie = f"@@systemd\noui\n@@unites\n{UNITES}@@fichiers\n{FICHIERS}@@conteneurs\n{CONTENEURS}@@ports\n{PORTS}"
+    r = analyser_services(sortie)
+    assert r.systemd
+    noms = [x.nom for x in r.services]
+    # Les services suivis d'abord ; une unité introuvable ou un modèle (@.service) n'y sont pas.
+    assert noms[:4] == ["chronyd", "grafana-server", "node_exporter", "prometheus"]
+    assert "ghost" not in noms and "getty@tty1" in noms and "dbus" not in noms
+    g = next(x for x in r.services if x.nom == "grafana-server")
+    assert (g.connu, g.actif, g.etat, g.description) == ("Grafana", "failed", "enabled", "Grafana instance")
+    ne = next(x for x in r.services if x.nom == "node_exporter")
+    assert (ne.actif, ne.etat, ne.connu) == ("inactive", "disabled", "Node exporter")  # installé, arrêté
+    assert r.en_echec == ["grafana-server"]
+    assert [(c.moteur, c.nom, c.statut) for c in r.conteneurs] == [("podman", "loki", "Up 2 hours")]
+    assert r.ports == ["0.0.0.0:3000", "[::]:9090"]
+    assert not analyser_services("@@systemd\n@@unites\n").systemd
+
+
+async def test_services_par_ssh(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    (maison / ".ssh").mkdir()
+    (maison / ".ssh" / "authorized_keys").write_text(cle_publique(cle) + "\n")
+    (maison / "bin").mkdir()
+    faux = maison / "bin" / "systemctl"
+    faux.write_text(
+        '#!/bin/sh\ncase "$1" in\n'
+        f"list-units) cat <<'X'\n{UNITES}X\n;;\nlist-unit-files) cat <<'X'\n{FICHIERS}X\n;;\nesac\n"
+    )
+    faux.chmod(0o755)
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    app = create_app(
+        SessionManager(store, lambda _m: FakeRunner()), acces=Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
+    )
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.get("/api/machines/s01/services")
+        assert r.status_code == 200, r.text
+        j = r.json()
+        assert j["systemd"] and j["en_echec"] == ["grafana-server"]
+        assert any(x["nom"] == "prometheus" and x["actif"] == "active" for x in j["services"])
+        assert (await c.get("/api/machines/poste/services")).status_code == 409
+        store.add_machine(Machine(id="s02", name="s02", role=MachineRole.RELAY, ssh_target="root@127.0.0.1:1"))
+        assert (await c.get("/api/machines/s02/services")).status_code == 502

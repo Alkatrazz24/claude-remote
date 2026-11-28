@@ -111,3 +111,30 @@ export interface Atelier {
   skills: AtelierItem[];
   documentation: string;
 }
+
+/** Un service systemd. `etat` : enabled, disabled, static… ; `actif` : active, inactive, failed… */
+export interface Service {
+  nom: string;
+  etat: string | null;
+  actif: string;
+  detail: string | null;
+  description: string;
+  /** Nom lisible s'il fait partie des services suivis (Grafana, Prometheus…). */
+  connu: string | null;
+}
+
+export interface Conteneur {
+  moteur: string;
+  nom: string;
+  image: string;
+  statut: string;
+}
+
+export interface Services {
+  /** false : pas de systemd sur la machine ; `services` est alors vide. */
+  systemd: boolean;
+  services: Service[];
+  conteneurs: Conteneur[];
+  ports: string[];
+  en_echec: string[];
+}

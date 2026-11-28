@@ -5,6 +5,7 @@ import type {
   Machine,
   MachineCheck,
   MachineCreate,
+  Services,
   Session,
   SessionCreate,
   SessionEvent,
@@ -88,6 +89,8 @@ export const api = {
   approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>
     call<Approval>("POST", `/api/approvals/${id}`, { decision }),
+  // Services systemd, conteneurs et ports en écoute d'une machine (lecture seule, par SSH).
+  services: (id: string) => call<Services>("GET", `/api/machines/${id}/services`),
   // Agents, skills et documentation Claude Code d'un serveur ou d'un nœud (dans son ~/.claude, par SFTP).
   atelier: (id: string) => call<Atelier>("GET", `/api/machines/${id}/atelier`),
   saveAtelier: (id: string, genre: AtelierGenre, nom: string, contenu: string) =>

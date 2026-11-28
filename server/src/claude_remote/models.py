@@ -122,6 +122,34 @@ class KeyInstall(BaseModel):
     password: str = Field(min_length=1, max_length=1024)
 
 
+class Service(BaseModel):
+    """Un service systemd : `etat` = enabled, disabled, static… ; `actif` = active, inactive, failed…"""
+
+    nom: str
+    etat: str | None = None
+    actif: str = "inactive"
+    detail: str | None = None  # running, exited, dead…
+    description: str = ""
+    connu: str | None = None  # nom lisible s'il fait partie des services suivis (Grafana, Prometheus…)
+
+
+class Conteneur(BaseModel):
+    moteur: str
+    nom: str
+    image: str
+    statut: str
+
+
+class Services(BaseModel):
+    """Ce qui tourne sur une machine, lu en lecture seule par SSH."""
+
+    systemd: bool  # False : pas de systemd (conteneur, autre init) ; `services` est alors vide
+    services: list[Service]
+    conteneurs: list[Conteneur]
+    ports: list[str]  # adresses en écoute TCP, ex. 0.0.0.0:3000
+    en_echec: list[str]  # services en échec
+
+
 # Atelier d'un serveur : ses agents, ses skills et sa documentation Claude Code (dans son ~/.claude).
 NOM_ATELIER = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 
