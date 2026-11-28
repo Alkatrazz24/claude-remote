@@ -202,7 +202,7 @@ class SessionCreate(BaseModel):
     prompt: str = Field(min_length=1, max_length=20_000)
     title: str | None = Field(default=None, max_length=120)
     parent_id: str | None = None
-    cwd: str = Field(default="/root", max_length=1024)
+    cwd: str = Field(default="~", max_length=1024)  # « ~ » : le dossier personnel de la machine où tourne Claude
     permission_mode: str = Field(default="default", pattern=r"^(default|plan|acceptEdits)$")
     # Pour un nœud : Claude tourne par défaut sur son serveur, qui agit par SSH ; True = sur le nœud lui-même.
     on_node: bool = False

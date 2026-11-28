@@ -60,7 +60,7 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
   const [picked, setKind] = useState<SessionKind>(choices.find((c) => !c.disabled)!.kind);
   // Si l'arbre a changé entre-temps (principale ouverte ailleurs…), on retombe sur un choix possible.
   const kind = choices.some((c) => c.kind === picked && !c.disabled) ? picked : choices.find((c) => !c.disabled)!.kind;
-  const [cwd, setCwd] = useState("/root");
+  const [cwd, setCwd] = useState("~"); // le dossier personnel de la machine, sous Linux comme sous Windows
   const [mode, setMode] = useState<PermissionMode>("default");
   const [prompt, setPrompt] = useState("");
   const [onNode, setOnNode] = useState(false);

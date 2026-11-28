@@ -182,6 +182,18 @@ def main(argv: list[str] | None = None) -> int:
     return asyncio.run(_smoke(args.cwd))
 
 
+def _contact(store: Store, nom: str) -> str:
+    """Le nœud de contact de la base : créé au premier lancement, puis toujours le même. Relancer avec un autre
+    `--contact` ne doit pas en créer un second (la session principale ne saurait plus où tourner)."""
+    deja = next((m for m in store.list_machines() if m.role is MachineRole.CONTACT), None)
+    if deja is None:
+        store.add_machine(Machine(id=nom, name=nom, role=MachineRole.CONTACT))
+        return nom
+    if deja.id != nom:
+        print(f"Cette base a déjà son nœud de contact, « {deja.id} » : --contact {nom} est ignoré.", file=sys.stderr)
+    return deja.id
+
+
 def _serve(args: argparse.Namespace) -> int:
     if not args.fake and _refuse_api_key():
         return 2
@@ -194,8 +206,7 @@ def _serve(args: argparse.Namespace) -> int:
     from .app import create_app
 
     store = Store(args.db)
-    if store.get_machine(args.contact) is None:
-        store.add_machine(Machine(id=args.contact, name=args.contact, role=MachineRole.CONTACT))
+    _contact(store, args.contact)
     for spec in args.relay:
         if not _declare_relay(store, spec):
             print(f"--relay {spec!r} : attendu ID=CIBLE_SSH[,via=REBOND], ex. worker-1=root@10.0.0.2", file=sys.stderr)

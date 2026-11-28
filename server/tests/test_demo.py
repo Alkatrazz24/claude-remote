@@ -2,12 +2,27 @@
 
 from __future__ import annotations
 
+import pytest
+
 from claude_remote.cli import NoSSH, _runner_for
 from claude_remote.manager import SessionManager
 from claude_remote.models import EventType, Machine, MachineRole, SessionCreate, SessionKind, SessionStatus
 from claude_remote.relay import RelayRunner
 from claude_remote.runner import FakeRunner, demo_runner, tool
 from claude_remote.store import Store
+
+
+def test_un_seul_noeud_de_contact(capsys: pytest.CaptureFixture[str]) -> None:
+    """Relancer avec un autre --contact garde le nœud de contact de la base, sans en créer un second."""
+    from claude_remote.cli import _contact
+    from claude_remote.models import MachineRole
+    from claude_remote.store import Store
+
+    store = Store()
+    assert _contact(store, "main") == "main"
+    assert _contact(store, "poste") == "main"
+    assert "--contact poste est ignoré" in capsys.readouterr().err
+    assert [m.id for m in store.list_machines() if m.role is MachineRole.CONTACT] == ["main"]
 
 
 async def test_fake_tool_emits_call_then_result(store: Store) -> None:
