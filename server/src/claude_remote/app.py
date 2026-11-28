@@ -26,6 +26,7 @@ from .acces import (
     ecrire_atelier,
     executer,
     lire_atelier,
+    lire_services,
     poser_cle,
     rebond,
     supprimer_atelier,
@@ -49,6 +50,7 @@ from .models import (
     MachineKind,
     MachineRole,
     MessageCreate,
+    Services,
     Session,
     SessionCreate,
     SessionKind,
@@ -151,6 +153,17 @@ def create_app(
             raise HTTPException(409, "le nœud de contact n'a pas besoin de clé")
         try:
             await poser_cle(m, rebond(m, store.get_machine), data.password, a.cle, a.known_hosts)
+        except AccesError as exc:
+            raise HTTPException(502, str(exc)) from exc
+
+    @app.get("/api/machines/{machine_id}/services", dependencies=api)
+    async def get_services(machine_id: str) -> Services:
+        """Services systemd, conteneurs et ports en écoute de la machine, en lecture seule."""
+        m, a = _machine(machine_id), _acces()
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "le nœud de contact se regarde directement")
+        try:
+            return await lire_services(m, rebond(m, store.get_machine), a.cle, a.known_hosts)
         except AccesError as exc:
             raise HTTPException(502, str(exc)) from exc
 

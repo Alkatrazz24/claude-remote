@@ -27,7 +27,7 @@ from typing import Any
 
 import asyncssh
 
-from .models import NOM_ATELIER, Atelier, AtelierItem, Machine, MachineCheck
+from .models import NOM_ATELIER, Atelier, AtelierItem, Conteneur, Machine, MachineCheck, Service, Services
 from .relay import ssh_destination
 
 # Ajoute la clé lue sur l'entrée standard, sans doublon, avec les droits attendus par sshd.
@@ -415,3 +415,115 @@ def consigne_atelier(genre: str, nom: str | None, consigne: str, maison: str) ->
         "l'exige. Ne modifie aucun autre fichier de ~/.claude, puis résume ce que tu as changé.\n\n"
         f"Demande : {consigne}"
     )
+
+
+# Services : une seule commande en lecture seule, par sections. Rien n'y modifie la machine.
+LECTURE_SERVICES = """\
+echo @@systemd; command -v systemctl >/dev/null 2>&1 && echo oui
+echo @@unites; systemctl list-units --type=service --all --no-legend --no-pager --plain 2>/dev/null
+echo @@fichiers; systemctl list-unit-files --type=service --no-legend --no-pager 2>/dev/null
+echo @@conteneurs
+for c in podman docker; do
+  command -v $c >/dev/null 2>&1 && $c ps -a --format "$c\t{{.Names}}\t{{.Image}}\t{{.Status}}" 2>/dev/null
+done
+echo @@ports; ss -Htln 2>/dev/null
+true
+"""
+
+# Services suivis, reconnus par le nom de l'unité (sans `.service`) : nom lisible.
+CONNUS = {
+    "grafana-server": "Grafana",
+    "grafana": "Grafana",
+    "prometheus": "Prometheus",
+    "prometheus-node-exporter": "Node exporter",
+    "node_exporter": "Node exporter",
+    "node-exporter": "Node exporter",
+    "alertmanager": "Alertmanager",
+    "prometheus-alertmanager": "Alertmanager",
+    "loki": "Loki",
+    "promtail": "Promtail",
+    "telegraf": "Telegraf",
+    "influxdb": "InfluxDB",
+    "nginx": "nginx",
+    "apache2": "Apache",
+    "httpd": "Apache",
+    "postgresql": "PostgreSQL",
+    "mariadb": "MariaDB",
+    "mysql": "MySQL",
+    "redis-server": "Redis",
+    "redis": "Redis",
+    "docker": "Docker",
+    "podman": "Podman",
+    "containerd": "containerd",
+    "kubelet": "Kubernetes (kubelet)",
+    "k3s": "k3s",
+    "slurmctld": "Slurm (contrôleur)",
+    "slurmd": "Slurm (nœud)",
+    "munge": "MUNGE",
+    "nfs-server": "Serveur NFS",
+    "zfs-zed": "ZFS",
+    "ceph": "Ceph",
+    "tailscaled": "Tailscale",
+    "wireguard": "WireGuard",
+    "sshd": "SSH",
+    "ssh": "SSH",
+    "chronyd": "chrony",
+    "chrony": "chrony",
+    "claude-remote": "claude-remote",
+}
+
+
+def analyser_services(sortie: str) -> Services:
+    """Lit la sortie de `LECTURE_SERVICES`."""
+    sections: dict[str, list[str]] = {}
+    courante = ""
+    for ligne in sortie.splitlines():
+        if ligne.startswith("@@"):
+            courante = ligne[2:].strip()
+            sections.setdefault(courante, [])
+        elif courante and ligne.strip():
+            sections[courante].append(ligne.rstrip())
+    services: dict[str, Service] = {}
+    for ligne in sections.get("unites", []):
+        champs = ligne.split()
+        if champs and champs[0] in ("●", "*"):  # marque des unités en échec ou introuvables
+            champs = champs[1:]
+        if len(champs) < 4 or not champs[0].endswith(".service") or champs[1] == "not-found":
+            continue
+        nom = champs[0].removesuffix(".service")
+        services[nom] = Service(nom=nom, actif=champs[2], detail=champs[3], description=" ".join(champs[4:]))
+    for ligne in sections.get("fichiers", []):
+        champs = ligne.split()
+        if len(champs) < 2 or not champs[0].endswith(".service") or champs[0].endswith("@.service"):
+            continue
+        nom = champs[0].removesuffix(".service")
+        if nom in services:
+            services[nom].etat = champs[1]
+        elif champs[1] in ("enabled", "disabled"):  # installé mais pas chargé
+            services[nom] = Service(nom=nom, etat=champs[1])
+    for nom, sv in services.items():
+        sv.connu = CONNUS.get(nom)
+    conteneurs = []
+    for ligne in sections.get("conteneurs", []):
+        champs = ligne.split("\t")
+        if len(champs) == 4:
+            conteneurs.append(Conteneur(moteur=champs[0], nom=champs[1], image=champs[2], statut=champs[3]))
+    ports = sorted({c[3] for c in (x.split() for x in sections.get("ports", [])) if len(c) >= 4})
+    liste = sorted(services.values(), key=lambda x: (x.connu is None, x.nom))
+    return Services(
+        systemd=bool(sections.get("systemd")),
+        services=liste,
+        conteneurs=conteneurs,
+        ports=ports,
+        en_echec=[x.nom for x in liste if x.actif == "failed"],
+    )
+
+
+async def lire_services(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None = None, secondes: float = 30
+) -> Services:
+    async with executer(machine, via, cle, LECTURE_SERVICES, known_hosts, secondes) as proc:
+        with _erreurs("clé de l'app refusée"):
+            async with asyncio.timeout(secondes):
+                sortie = await proc.stdout.read()
+    return analyser_services(sortie)

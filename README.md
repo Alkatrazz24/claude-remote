@@ -107,6 +107,10 @@ réseau »), `/api/machines/<id>/atelier/demande` ouvre une session sur ce serve
 garde-fou, et la demande d'accord montre le changement. En conteneur, ces trois éléments restent sur l'hôte,
 montés dans le conteneur.
 
+Pour savoir ce qui tourne sur un serveur ou un nœud, `/api/machines/<id>/services` lit en lecture seule, par
+SSH, ses services systemd (actifs, arrêtés, en échec, installés), ses conteneurs (Podman, Docker) et ses ports
+en écoute. Les services courants (Grafana, Prometheus, Node exporter, Slurm, NFS…) sont repérés par leur nom.
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 
