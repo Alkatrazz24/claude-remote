@@ -38,6 +38,25 @@ ssh -L 8790:127.0.0.1:8790 root@<machine>
 # puis http://127.0.0.1:8790, mot de passe : sudo grep CLAUDE_REMOTE_TOKEN /etc/claude-remote/env
 ```
 
+## Ou en conteneur (Podman, Docker)
+
+L'image est publiée sur `ghcr.io/alkatrazz24/claude-remote:main` (construite depuis le `Containerfile`) :
+
+```bash
+podman run -d --name claude-remote -p 127.0.0.1:8790:8790 \
+  -v claude-remote-claude:/root/.claude -v claude-remote-data:/data \
+  -e CLAUDE_REMOTE_TOKEN="$(openssl rand -hex 24)" ghcr.io/alkatrazz24/claude-remote:main
+podman exec -it claude-remote claude          # puis /login, une seule fois
+podman exec claude-remote printenv CLAUDE_REMOTE_TOKEN   # mot de passe de l'interface
+```
+
+En service systemd : `deploy/claude-remote.container` (Podman Quadlet), mot de passe dans `/etc/claude-remote/env`.
+
+Dans un conteneur, Claude Code n'agit **que sur le conteneur**. Pour piloter des machines (l'hôte compris),
+déclare-les en relais SSH : `claude-remote` et Claude Code installés sur chaque machine (le script
+ci-dessus), une clé SSH dans le conteneur (volume sur `/root/.ssh`), puis `--relay`. Pour piloter une seule machine directement,
+préfère le script d'installation.
+
 ## Essayer en local (faux Claude, rien n'est envoyé à Anthropic)
 
 ```bash

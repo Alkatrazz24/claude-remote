@@ -1,0 +1,27 @@
+# Service systemd pour l'image claude-remote, avec Podman Quadlet.
+#
+#   sudo install -m 0644 deploy/claude-remote.container /etc/containers/systemd/
+#   sudo systemctl daemon-reload && sudo systemctl start claude-remote
+#   sudo podman exec -it claude-remote claude        # puis /login, une seule fois
+#
+# Le mot de passe de l'interface est lu dans /etc/claude-remote/env (CLAUDE_REMOTE_TOKEN=..., 0600).
+[Unit]
+Description=claude-remote (conteneur)
+Wants=network-online.target
+After=network-online.target
+
+[Container]
+Image=ghcr.io/alkatrazz24/claude-remote:main
+ContainerName=claude-remote
+# Seulement sur la boucle locale de l'hôte : on y accède par un tunnel SSH.
+PublishPort=127.0.0.1:8790:8790
+Volume=claude-remote-claude:/root/.claude
+Volume=claude-remote-data:/data
+EnvironmentFile=/etc/claude-remote/env
+AutoUpdate=registry
+
+[Service]
+Restart=always
+
+[Install]
+WantedBy=multi-user.target default.target
