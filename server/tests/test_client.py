@@ -8,17 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import json
-import socket
 import sys
-import threading
-import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
 import httpx
 import pytest
-import uvicorn
-from fastapi import FastAPI
+from fond import Fond, port_libre
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
 
@@ -69,36 +65,6 @@ asyncio.run(main())
 """
 
 
-def _port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        port: int = s.getsockname()[1]
-        return port
-
-
-class Fond:
-    """Un serveur uvicorn dans un fil à part, arrêté proprement à la fin du test."""
-
-    def __init__(self, app: FastAPI) -> None:
-        self.port = _port()
-        self.server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=self.port, log_level="warning"))
-        self.thread = threading.Thread(target=self.server.run, daemon=True)
-        self.thread.start()
-        for _ in range(200):
-            if self.server.started:
-                break
-            time.sleep(0.02)
-        assert self.server.started
-
-    @property
-    def url(self) -> str:
-        return f"http://127.0.0.1:{self.port}"
-
-    def stop(self) -> None:
-        self.server.should_exit = True
-        self.thread.join(5)
-
-
 def _serveur_claude(contact: str, token: str | None = None) -> Fond:
     store = Store()
     store.add_machine(Machine(id=contact, name=contact, role=MachineRole.CONTACT))
@@ -126,7 +92,7 @@ def web(tmp_path: Path) -> Path:
 async def poste(serveurs: tuple[Fond, Fond], web: Path) -> AsyncIterator[str]:
     a, b = serveurs
     client = Client(
-        [parse_serveur(f"a={a.url}"), parse_serveur(f"b={b.url}"), parse_serveur(f"c=http://127.0.0.1:{_port()}")]
+        [parse_serveur(f"a={a.url}"), parse_serveur(f"b={b.url}"), parse_serveur(f"c=http://127.0.0.1:{port_libre()}")]
     )
     fond = Fond(create_client_app(client, web_dir=web))
     yield fond.url
@@ -213,6 +179,14 @@ async def test_flux_en_direct(poste: str) -> None:
             headers={"Authorization": "Bearer secret-de-b"},
         )
         assert json.loads(await asyncio.wait_for(ws.recv(), 5))["type"] in ("session", "event")
+
+
+async def test_terminal_par_le_poste(poste: str) -> None:
+    # Le canal du terminal passe par le poste ; le code et le motif d'un refus arrivent au navigateur.
+    async with ws_connect(poste.replace("http", "ws") + "/s/a/ws/terminal/inconnue") as ws:
+        with pytest.raises(ConnectionClosed):
+            await asyncio.wait_for(ws.recv(), 5)
+    assert ws.close_code == 4404 and ws.close_reason == "machine inconnue : inconnue"
 
 
 async def test_interface_par_serveur(poste: str) -> None:

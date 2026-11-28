@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import json
 import secrets
 from pathlib import Path
 from typing import Annotated, Any
 
+import asyncssh
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .acces import Acces, AccesError, poser_cle, rebond, verifier
+from .acces import Acces, AccesError, poser_cle, rebond, terminal, verifier
 from .manager import SessionError, SessionManager
 from .models import (
     Approval,
@@ -188,6 +191,62 @@ def create_app(
             pass
         finally:
             manager.bus.unsubscribe(queue)
+
+    @app.websocket("/ws/terminal/{machine_id}")
+    async def terminal_ssh(
+        ws: WebSocket,
+        machine_id: str,
+        t: Annotated[str | None, Query()] = None,
+        cols: Annotated[int, Query(ge=10, le=500)] = 80,
+        rows: Annotated[int, Query(ge=4, le=200)] = 24,
+    ) -> None:
+        """Terminal de secours : un shell sur la machine, par SSH avec la clé de l'app.
+        Le navigateur envoie `{"type": "input", "data": …}` ou `{"type": "resize", "cols": …, "rows": …}` ;
+        il reçoit la sortie du terminal en texte. Une erreur ferme le canal avec un code 4xxx et son motif."""
+        await ws.accept()  # accepté d'abord, pour que le motif d'un refus arrive au navigateur
+        m = store.get_machine(machine_id)
+        refus: tuple[int, str] | None = None
+        if not check(t):
+            refus = (4401, "mot de passe manquant ou incorrect")
+        elif m is None:
+            refus = (4404, f"machine inconnue : {machine_id}")
+        elif m.role is MachineRole.CONTACT:
+            refus = (4409, "le terminal de secours sert aux machines jointes par SSH")
+        elif acces is None:
+            refus = (4503, "accès SSH non configuré sur ce serveur")
+        if refus is not None or m is None or acces is None:
+            code, motif = refus or (4500, "erreur")
+            await ws.close(code=code, reason=motif)
+            return
+        try:
+            async with terminal(m, rebond(m, store.get_machine), acces.cle, acces.known_hosts, (cols, rows)) as proc:
+
+                async def descendre() -> None:  # machine → navigateur
+                    while data := await proc.stdout.read(4096):
+                        await ws.send_text(data)
+
+                async def monter() -> None:  # navigateur → machine
+                    while True:
+                        msg = json.loads(await ws.receive_text())
+                        if msg.get("type") == "input" and isinstance(msg.get("data"), str):
+                            proc.stdin.write(msg["data"])
+                        elif msg.get("type") == "resize":
+                            proc.change_terminal_size(int(msg["cols"]), int(msg["rows"]))
+
+                taches = [asyncio.create_task(descendre()), asyncio.create_task(monter())]
+                done, pending = await asyncio.wait(taches, return_when=asyncio.FIRST_COMPLETED)
+                for tache in pending:
+                    tache.cancel()
+                for tache in done:
+                    # Navigateur parti, message mal formé ou connexion SSH coupée : on ferme simplement.
+                    fin = (WebSocketDisconnect, ValueError, LookupError, TypeError, OSError, asyncssh.Error)
+                    with contextlib.suppress(*fin):
+                        tache.result()
+        except AccesError as exc:
+            await ws.close(code=4502, reason=str(exc).encode()[:120].decode(errors="ignore"))  # 123 octets au plus
+            return
+        with contextlib.suppress(RuntimeError):
+            await ws.close(code=1000, reason="session terminée")
 
     if web_dir is not None and Path(web_dir, "index.html").is_file():
         # Monté en dernier : les routes /api et /ws gardent la priorité.

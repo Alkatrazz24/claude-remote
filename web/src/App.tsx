@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, getToken, setToken } from "./api";
 import { ToastProvider } from "./components/bits";
 import { Login } from "./components/Login";
@@ -9,6 +9,9 @@ import { Sidebar } from "./components/Sidebar";
 import { TreeView } from "./components/TreeView";
 import type { Session } from "./types";
 import { useLive } from "./useLive";
+
+// Le terminal (xterm) pèse lourd : chargé seulement quand on l'ouvre.
+const TerminalView = lazy(() => import("./components/TerminalView").then((m) => ({ default: m.TerminalView })));
 
 function useHash(): string {
   const [hash, setHash] = useState(() => location.hash.replace(/^#\/?/, ""));
@@ -59,7 +62,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|session\/[\w-]+)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|machines|session\/[\w-]+|terminal\/[\w-]+)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -83,7 +86,14 @@ export function App() {
   else if (sessionId) body = <p className="empty">Session introuvable.</p>;
   else if (screen === "arbre")
     body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} reducedMotion={reducedMotion} />;
-  else if (screen === "machines")
+  else if (screen.startsWith("terminal/")) {
+    const id = screen.slice(9);
+    body = (
+      <Suspense fallback={<p className="empty">Ouverture du terminal…</p>}>
+        <TerminalView machineId={id} machine={state.machines.find((m) => m.id === id)} />
+      </Suspense>
+    );
+  } else if (screen === "machines")
     body = (
       <MachinesView
         machines={state.machines}

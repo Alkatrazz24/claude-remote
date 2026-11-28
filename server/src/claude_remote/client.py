@@ -5,7 +5,7 @@ propre réseau. Pour chaque serveur, il ouvre lui-même un tunnel SSH vers l'API
 que sur sa boucle locale), ou parle directement à une adresse `http://…` (réseau privé, Tailscale).
 Il sert ensuite l'interface en local et fait suivre chaque appel vers le bon serveur :
 
-- `/s/<serveur>/api/…` et `/s/<serveur>/ws` : l'API et le flux en direct de ce serveur ;
+- `/s/<serveur>/api/…` et `/s/<serveur>/ws[/…]` : l'API et le flux en direct de ce serveur ;
 - `/` : l'écran « Serveurs » de l'interface ;
 - `/s/<serveur>/` : l'interface, qui parle alors à ce serveur ;
 - `/client/serveurs` : la liste des serveurs et leur état.
@@ -250,12 +250,13 @@ def create_client_app(client: Client, web_dir: str | Path | None = None) -> Fast
         return Response(content=r.content, status_code=r.status_code, headers=out)
 
     @app.websocket("/s/{sid}/ws")
-    async def direct(ws: WebSocket, sid: str) -> None:
+    @app.websocket("/s/{sid}/ws/{chemin:path}")
+    async def direct(ws: WebSocket, sid: str, chemin: str = "") -> None:
         s = client.serveurs.get(sid)
         if s is None or s.url is None:
             await ws.close(code=1013)  # réessayer plus tard : l'interface se reconnecte seule
             return
-        cible = re.sub(r"^http", "ws", s.url) + "/ws"
+        cible = re.sub(r"^http", "ws", s.url) + "/ws" + (f"/{chemin}" if chemin else "")
         if ws.url.query:
             cible += f"?{ws.url.query}"
         try:
@@ -290,10 +291,12 @@ def create_client_app(client: Client, web_dir: str | Path | None = None) -> Fast
             for t in done:
                 with contextlib.suppress(ConnectionClosed, WebSocketDisconnect, RuntimeError):
                     t.result()
-            # Le refus du mot de passe (4401) remonte tel quel : l'interface redemande le mot de passe.
-            code = amont.close_code if amont.close_code in (4401, 1000) else 1013
+            # Une fin normale et les codes 4xxx (refus du mot de passe, erreur du terminal…) remontent tels
+            # quels, avec leur motif ; le reste devient « réessayer plus tard ».
+            ferme = amont.close_code or 0
+            code, motif = (ferme, amont.close_reason or "") if ferme == 1000 or 4000 <= ferme < 5000 else (1013, "")
         with contextlib.suppress(RuntimeError):
-            await ws.close(code=code)
+            await ws.close(code=code, reason=motif)
 
     web = Path(web_dir) if web_dir is not None else None
     if web is not None and (web / "index.html").is_file():

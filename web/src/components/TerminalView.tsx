@@ -1,0 +1,95 @@
+import { FitAddon } from "@xterm/addon-fit";
+import { Terminal } from "@xterm/xterm";
+import "@xterm/xterm/css/xterm.css";
+import { useEffect, useRef, useState } from "react";
+import { terminalUrl } from "../api";
+import type { Machine } from "../types";
+
+type Etat = { kind: "connexion" } | { kind: "ouvert" } | { kind: "ferme"; ok: boolean; text: string };
+
+/** Ce qu'on dit à la personne quand le canal se ferme. */
+export function closeMessage(code: number, reason: string): { ok: boolean; text: string } {
+  if (code === 1000) return { ok: true, text: "Session terminée." };
+  if (code === 4401) return { ok: false, text: "Mot de passe de l'interface refusé : recharge la page." };
+  if (code >= 4000 && code < 5000 && reason) return { ok: false, text: reason };
+  return { ok: false, text: "Connexion perdue." };
+}
+
+interface Props {
+  machine: Machine | undefined;
+  machineId: string;
+}
+
+export function TerminalView({ machine, machineId }: Props) {
+  const box = useRef<HTMLDivElement>(null);
+  const [etat, setEtat] = useState<Etat>({ kind: "connexion" });
+  const [essai, setEssai] = useState(0);
+
+  useEffect(() => {
+    if (!box.current) return;
+    const term = new Terminal({
+      cursorBlink: true,
+      fontFamily: getComputedStyle(document.body).getPropertyValue("--f-mono") || "monospace",
+      fontSize: 13,
+      theme: { background: "#11151c", foreground: "#e5e9f0" }, // sombre dans les deux thèmes, comme un terminal
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.open(box.current);
+    fit.fit();
+    setEtat({ kind: "connexion" });
+
+    const ws = new WebSocket(terminalUrl(machineId, term.cols, term.rows));
+    const send = (msg: object) => ws.readyState === WebSocket.OPEN && ws.send(JSON.stringify(msg));
+    ws.onopen = () => {
+      setEtat({ kind: "ouvert" });
+      term.focus();
+    };
+    ws.onmessage = (e) => term.write(typeof e.data === "string" ? e.data : "");
+    ws.onclose = (e) => setEtat({ kind: "ferme", ...closeMessage(e.code, e.reason) });
+    const input = term.onData((data) => send({ type: "input", data }));
+    const resize = term.onResize(({ cols, rows }) => send({ type: "resize", cols, rows }));
+    const observer = new ResizeObserver(() => fit.fit());
+    observer.observe(box.current);
+
+    return () => {
+      observer.disconnect();
+      input.dispose();
+      resize.dispose();
+      ws.onclose = null;
+      ws.close();
+      term.dispose();
+    };
+  }, [machineId, essai]);
+
+  const name = machine?.name ?? machineId;
+  return (
+    <>
+      <div className="head">
+        <div>
+          <h1>Terminal de secours · {name}</h1>
+          <p>
+            Un shell sur <span className="mono">{machine?.ssh_target ?? name}</span>, avec la clé de l'app
+            {machine?.parent_id ? `, en passant par ${machine.parent_id}` : ""}. Le garde-fou de Claude ne s'applique pas ici.
+          </p>
+        </div>
+        <div className="acts">
+          {etat.kind === "ferme" && (
+            <button className="btn primary" type="button" onClick={() => setEssai((n) => n + 1)}>
+              Rouvrir
+            </button>
+          )}
+          <a className="btn" href="#/machines">
+            Fermer
+          </a>
+        </div>
+      </div>
+      <div className="pad term-pad">
+        <p className={etat.kind === "ferme" && !etat.ok ? "mnote err" : "mnote"} role="status">
+          {etat.kind === "connexion" ? "Connexion…" : etat.kind === "ouvert" ? "Connecté." : etat.text}
+        </p>
+        <div className="term" ref={box} />
+      </div>
+    </>
+  );
+}
