@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNo
 import { api, getToken, setToken } from "./api";
 import { ToastProvider } from "./components/bits";
 import { Login } from "./components/Login";
+import { AppSession } from "./components/AppSession";
 import { CatalogueView, type CatalogueTab } from "./components/CatalogueView";
 import { EnvView, type EnvTab } from "./components/EnvView";
 import { MachinesView } from "./components/MachinesView";
@@ -65,7 +66,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|claude-remote|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -97,6 +98,7 @@ export function App() {
     );
   } else if (screen.startsWith("catalogue"))
     body = <CatalogueView machines={state.machines} tab={(screen.split("/")[1] as CatalogueTab | undefined) ?? "banque"} onCreated={onCreated} />;
+  else if (screen === "claude-remote") body = <AppSession sessions={sessions} onCreated={onCreated} />;
   else if (screen === "arbre")
     body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} reducedMotion={reducedMotion} />;
   else if (screen.startsWith("terminal/")) {

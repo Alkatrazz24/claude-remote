@@ -517,6 +517,13 @@ def create_app(
         response.status_code = 201 if cree else 200
         return session
 
+    @app.post("/api/app", dependencies=api)
+    async def setup_app(response: Response) -> Session:
+        """Ouvre la session « Claude Remote » (dans le dépôt, sur le nœud de contact), ou renvoie celle déjà ouverte."""
+        session, cree = await manager.app()
+        response.status_code = 201 if cree else 200
+        return session
+
     @app.get("/api/sessions/{session_id}", dependencies=api)
     async def get_session(session_id: str) -> Session:
         return manager.get(session_id)

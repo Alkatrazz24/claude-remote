@@ -5,6 +5,8 @@ avec **ton propre abonnement Claude** (aucune clé d'API).
 
 - Une **session principale** (l'orchestrateur) répartit le travail en **sous-sessions** sur la bonne
   machine ; tu acceptes chaque lancement.
+- La session **Claude Remote** ne s'occupe que de l'app elle-même : elle tourne dans le dépôt de claude-remote,
+  avec son CLAUDE.md et ses skills (graphify, ponytail), et répond à tes questions sur l'app.
 - Les **forks** copient l'historique d'une session pour essayer une autre piste sans toucher l'originale.
 - L'**arbre des sessions** montre, en direct, qui a lancé quoi, où, et où en est chaque branche.
 
@@ -119,7 +121,8 @@ se passer de l'atelier (`reglages`). Une sous-session reprend le modèle et l'ef
 L'arbre (`/api/sessions/tree`) montre, pour chaque session, les sous-agents lancés, les skills utilisées,
 le nombre d'appels d'outils et les demandes d'accord en attente. `POST /api/principal` met en place la
 session principale sur le nœud de contact (ou renvoie celle déjà ouverte) : elle fait le point sur les
-machines et les sessions, puis confie chaque tâche à une sous-session que tu valides.
+machines et les sessions, puis confie chaque tâche à une sous-session que tu valides. `POST /api/app` ouvre de
+même la session « Claude Remote », dans le dépôt de claude-remote, avec son CLAUDE.md et ses skills.
 
 Pour savoir ce qui tourne sur un serveur ou un nœud, `/api/machines/<id>/services` lit en lecture seule, par
 SSH, ses services systemd (actifs, arrêtés, en échec, installés), ses conteneurs (Podman, Docker) et ses ports
