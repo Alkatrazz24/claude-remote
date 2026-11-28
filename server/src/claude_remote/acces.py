@@ -184,6 +184,32 @@ def _erreurs(refus: str) -> Iterator[None]:
         raise AccesError(f"connexion impossible : {exc}") from exc
 
 
+async def poser_cle_par_rebond(
+    machine: Machine, via: str, cle: Path, known_hosts: Path | None = None, secondes: float = 30
+) -> None:
+    """Ajoute la clé de l'app sur un nœud sans mot de passe : depuis son serveur, avec les propres clés SSH du serveur
+    (celles qui lui servent déjà à joindre le nœud). Le serveur doit accepter la clé de l'app."""
+    if not machine.ssh_target:
+        raise AccesError("pas de cible SSH")
+    user, hote, port = decouper(machine.ssh_target)
+    serveur = Machine(id="rebond", name=via, role=machine.role, ssh_target=via)
+    cible = f"{user}@{hote}" if user else hote
+    cmd = (
+        f"ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new -o ConnectTimeout=10 -p {port} "
+        f"{shlex.quote(cible)} {shlex.quote(POSE_CLE)}"
+    )
+    auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
+    with _erreurs(f"le serveur {decouper(via)[1]} refuse la clé de l'app : pose d'abord la clé sur le serveur"):
+        async with asyncio.timeout(secondes), _connecter(serveur, None, cle, known_hosts, **auth) as conn:
+            r = await conn.run(cmd, input=cle_publique(cle) + "\n", check=False)
+            if r.exit_status != 0:
+                detail = str(r.stderr or "").strip().splitlines()
+                raise AccesError(
+                    f"le serveur ne joint pas {hote} avec ses propres clés"
+                    f" ({detail[-1] if detail else r.exit_status}) : donne le mot de passe du nœud"
+                )
+
+
 @contextlib.asynccontextmanager
 async def _connecter(
     machine: Machine, via: str | None, cle: Path, known_hosts: Path | None, **auth: Any

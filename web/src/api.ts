@@ -93,7 +93,8 @@ export const api = {
   testMachine: (id: string) => call<MachineCheck>("POST", `/api/machines/${id}/test`),
   // Clé publique SSH de l'app, à poser soi-même sur une machine.
   cle: () => call<{ publique: string }>("GET", "/api/cle"),
-  installKey: (id: string, password: string) => call<void>("POST", `/api/machines/${id}/cle`, { password }),
+  /** Sans mot de passe (nœud) : la clé est posée depuis son serveur, avec les clés du serveur. */
+  installKey: (id: string, password?: string) => call<void>("POST", `/api/machines/${id}/cle`, password ? { password } : {}),
   sessions: () => call<Session[]>("GET", "/api/sessions"),
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),

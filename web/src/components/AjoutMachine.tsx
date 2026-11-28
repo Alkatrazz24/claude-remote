@@ -87,13 +87,13 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
     });
   }
 
-  function poserCle(e: FormEvent) {
-    e.preventDefault();
+  function poserCle(e: FormEvent | null, parServeur = false) {
+    e?.preventDefault();
     if (!id) return;
     const pw = motDePasse;
     setMotDePasse("");
     void pas(async () => {
-      if (pw) await api.installKey(id, pw);
+      if (pw || parServeur) await api.installKey(id, parServeur ? undefined : pw);
     }).then(() => verifier(id));
   }
 
@@ -188,6 +188,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
           <p className="large">
             L'app se connecte avec sa propre clé. Ajoute-la à <span className="mono">~/.ssh/authorized_keys</span> sur {id}, ou donne le mot de passe une
             fois et l'app la pose elle-même.
+            {kind === "noeud" && " Si le serveur joint déjà ce nœud avec ses propres clés, l'app peut aussi la poser en passant par lui, sans mot de passe."}
           </p>
           <div className="large keybox mono" aria-label="Clé publique de l'app">
             {cle ?? "lecture…"}
@@ -206,6 +207,11 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
             <button className="btn primary" type="submit" disabled={occupe}>
               {motDePasse ? "Poser la clé et vérifier" : "J'ai ajouté la clé : vérifier"}
             </button>
+            {kind === "noeud" && parent && (
+              <button className="btn" type="button" disabled={occupe} onClick={() => poserCle(null, true)}>
+                Sans mot de passe, par {machines.find((m) => m.id === parent)?.name ?? parent}
+              </button>
+            )}
             <button className="btn ghost" type="button" onClick={onClose}>
               Plus tard
             </button>
