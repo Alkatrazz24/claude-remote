@@ -212,3 +212,12 @@ a.btn.primary { color: var(--panel) }
 .history { opacity: .6; display: flex; flex-direction: column; gap: 14px; padding-bottom: 14px; border-bottom: 1px dashed var(--line) }
 .result a, .copied a { color: inherit; font-weight: 500 }
 .confirm .tool { white-space: pre-wrap }
+
+/* mode client : l'écran « Serveurs » */
+.app.solo { grid-template-columns: 1fr }
+.serveurs { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start }
+.serveur { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; min-width: 0 }
+.serveur-t { display: flex; gap: 8px; align-items: center }
+.serveur .mono { overflow-wrap: anywhere }
+.back { font-size: .82rem; color: var(--muted); text-decoration: none; padding: 0 8px }
+.back:hover { color: var(--fg) }

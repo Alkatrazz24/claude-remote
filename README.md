@@ -68,8 +68,23 @@ un serveur dans chacun et regroupe-les sur ton poste :
 git clone https://github.com/Alkatrazz24/claude-remote && cd claude-remote
 cd web && npm ci && npm run build && cd ../server
 uv run claude-remote client --serveur cluster-a=root@10.0.0.1 --serveur cluster-b=admin@cluster-b.example
-# puis http://127.0.0.1:8780/s/cluster-a/ ou http://127.0.0.1:8780/s/cluster-b/
+# puis http://127.0.0.1:8780 : l'écran « Serveurs »
 ```
+
+Sous Windows (PowerShell), une commande par ligne :
+
+```powershell
+git clone https://github.com/Alkatrazz24/claude-remote
+cd claude-remote\web
+npm ci
+npm run build
+cd ..\server
+uv run claude-remote client --serveur cluster-a=root@10.0.0.1 --ssh "ssh -i $HOME\.ssh\ma_cle"
+```
+
+L'écran « Serveurs » montre chaque serveur, son état (connecté, connexion, injoignable avec la raison),
+ses machines et ses sessions. « Ouvrir » passe sur l'interface de ce serveur (`/s/cluster-a/`), et
+« ← Tous les serveurs » ramène à la liste.
 
 Le client ouvre lui-même un tunnel SSH vers chaque serveur, avec tes clés et ton `~/.ssh/config`, et le
 rouvre s'il tombe. Il marche sous Linux, macOS et Windows (`ssh` est fourni avec Windows 10 et plus). Un
