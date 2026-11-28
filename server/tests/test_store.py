@@ -96,3 +96,4 @@ def test_old_database_gets_the_runs_on_column(tmp_path) -> None:  # type: ignore
     db.close()
     s = Store(path).get_session("s")
     assert s is not None and s.runs_on is None
+    assert s.reglages.atelier and s.reglages.model is None  # réglages par défaut pour une session d'avant

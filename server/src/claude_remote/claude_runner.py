@@ -10,12 +10,18 @@ qui modifie la machine attend l'accord de l'utilisateur, l'irréversible est ref
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
-from collections.abc import AsyncIterator, Callable, Mapping
+import re
+import shutil
+import tempfile
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from pathlib import Path
 from typing import Any
 
 from claude_agent_sdk import (
+    AgentDefinition,
     AssistantMessage,
     ClaudeAgentOptions,
     HookContext,
@@ -103,6 +109,85 @@ ROLE_PROMPT = {
 }
 
 
+TAILLE_MAX = 256 * 1024  # un agent ou un CLAUDE.md plus gros n'est pas chargé
+
+
+def _frontmatter(texte: str) -> tuple[dict[str, Any], str]:
+    """Frontmatter YAML simple (clé: valeur, listes « - x ») et corps d'un fichier d'agent."""
+    if not texte.startswith("---"):
+        return {}, texte
+    entete, sep, corps = texte[3:].partition("\n---")
+    if not sep:
+        return {}, texte
+    champs: dict[str, Any] = {}
+    cle = None
+    for ligne in entete.splitlines():
+        if m := re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", ligne):
+            cle, valeur = m.group(1), m.group(2).strip().strip("\"'")
+            champs[cle] = valeur
+        elif cle and (m := re.match(r"^\s+-\s*(.+)$", ligne)):
+            precedent = champs.get(cle)
+            liste = precedent if isinstance(precedent, list) else []
+            champs[cle] = [*liste, m.group(1).strip().strip("\"'")]
+    return champs, corps.partition("\n")[2]
+
+
+def _liste(valeur: Any) -> list[str] | None:
+    if isinstance(valeur, list):
+        return [str(x) for x in valeur if str(x)]
+    if isinstance(valeur, str) and valeur.strip():
+        return [x.strip() for x in valeur.strip("[]").split(",") if x.strip()]
+    return None
+
+
+def agents_atelier(dossier: Path) -> dict[str, AgentDefinition]:
+    """Les agents de `~/.claude/agents/*.md`, au format de Claude Code, pour l'option `agents` du SDK."""
+    agents: dict[str, AgentDefinition] = {}
+    if not dossier.is_dir():
+        return agents
+    for f in sorted(dossier.glob("*.md")):
+        with contextlib.suppress(OSError):
+            if not f.is_file() or f.stat().st_size > TAILLE_MAX:
+                continue
+            champs, corps = _frontmatter(f.read_text(encoding="utf-8", errors="replace"))
+            nom = str(champs.get("name") or f.stem)
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", nom) or not corps.strip():
+                continue
+            model = str(champs.get("model") or "") or None
+            agents[nom] = AgentDefinition(
+                description=str(champs.get("description") or nom),
+                prompt=corps.strip(),
+                tools=_liste(champs.get("tools")),
+                model=model if model and model != "inherit" else None,
+            )
+    return agents
+
+
+def documentation_atelier(fichier: Path) -> str | None:
+    with contextlib.suppress(OSError):
+        if fichier.is_file() and fichier.stat().st_size <= TAILLE_MAX:
+            return fichier.read_text(encoding="utf-8", errors="replace").strip() or None
+    return None
+
+
+@contextlib.contextmanager
+def plugin_skills(dossier: Path) -> Iterator[Path | None]:
+    """Les skills de `~/.claude/skills`, présentées à Claude Code comme un plugin local « atelier » (le temps du
+    tour) : on garde `setting_sources=[]`, donc aucun réglage, hook ni règle du disque n'est chargé."""
+    if not dossier.is_dir() or not any((d / "SKILL.md").is_file() for d in dossier.iterdir() if d.is_dir()):
+        yield None
+        return
+    racine = Path(tempfile.mkdtemp(prefix="claude-remote-atelier-"))
+    try:
+        (racine / ".claude-plugin").mkdir()
+        manifeste = {"name": "atelier", "description": "Skills de cette machine (~/.claude/skills)."}
+        (racine / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifeste))
+        (racine / "skills").symlink_to(dossier.resolve(), target_is_directory=True)
+        yield racine
+    finally:
+        shutil.rmtree(racine, ignore_errors=True)
+
+
 def mcp_name(name: str) -> str:
     return f"mcp__{TOOL_SERVER}__{name}"
 
@@ -116,10 +201,17 @@ def api_key_in_env(env: Mapping[str, str] | None = None) -> str | None:
 
 
 class ClaudeRunner:
-    def __init__(self, query_fn: QueryFn = query, cli_path: str | None = None, model: str | None = None) -> None:
+    def __init__(
+        self,
+        query_fn: QueryFn = query,
+        cli_path: str | None = None,
+        model: str | None = None,
+        maison: Path | None = None,
+    ) -> None:
         self._query = query_fn
         self._cli_path = cli_path
         self._model = model
+        self._maison = maison  # dossier personnel dont on charge l'atelier (~ par défaut)
 
     def sdk_tools(self, req: TurnRequest) -> list[Any]:
         """Les outils de claude-remote que ce type de session peut utiliser."""
@@ -143,16 +235,33 @@ class ClaudeRunner:
         tools = self.sdk_tools(req)
         return {TOOL_SERVER: create_sdk_mcp_server(TOOL_SERVER, tools=tools)} if tools else {}
 
-    def options(self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any) -> ClaudeAgentOptions:
+    def options(
+        self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any, plugin: Path | None = None
+    ) -> ClaudeAgentOptions:
         mode = req.session.permission_mode
         if mode == "acceptEdits":
             # C'est le garde-fou qui applique acceptEdits (écritures dans le dossier de travail) :
             # Claude Code, lui, reste en mode par défaut pour ne rien approuver avant lui.
             mode = "default"
-        role = ROLE_PROMPT.get(req.session.kind)
+        reglages = req.session.reglages
+        claude = (self._maison or Path.home()) / ".claude"
+        ajouts = [ROLE_PROMPT.get(req.session.kind)]
+        agents: dict[str, AgentDefinition] | None = None
+        if reglages.atelier:
+            doc = documentation_atelier(claude / "CLAUDE.md")
+            if doc:
+                ajouts.append(f"Documentation de cette machine (~/.claude/CLAUDE.md) :\n{doc}")
+            agents = agents_atelier(claude / "agents") or None
+        if reglages.consignes:
+            ajouts.append(f"Consignes de la personne pour cette session :\n{reglages.consignes}")
+        append = "\n\n".join(a for a in ajouts if a)
         return ClaudeAgentOptions(
             mcp_servers=self.tool_server(req),
-            system_prompt={"type": "preset", "preset": "claude_code", "append": role} if role else None,
+            system_prompt={"type": "preset", "preset": "claude_code", "append": append} if append else None,
+            agents=agents,
+            plugins=[{"type": "local", "path": str(plugin)}] if plugin is not None else [],
+            skills="all" if plugin is not None else None,
+            effort=reglages.effort,  # type: ignore[arg-type]
             cwd=req.session.cwd,
             permission_mode=mode,  # type: ignore[arg-type]
             resume=req.resume,
@@ -169,7 +278,7 @@ class ClaudeRunner:
             # Pas de réglages du disque : aucune règle « allow » ni hook ne contourne notre contrôle.
             setting_sources=[],
             cli_path=self._cli_path,
-            model=self._model,
+            model=reglages.model or self._model,
         )
 
     async def run_turn(self, req: TurnRequest, emit: Emit) -> str:
@@ -211,7 +320,17 @@ class ClaudeRunner:
             return PermissionResultDeny(message=message)
 
         sdk_id: str | None = None
-        async for msg in self._query(prompt=req.prompt, options=self.options(req, can_use_tool, pre_tool_use)):
+        skills = (self._maison or Path.home()) / ".claude" / "skills"
+        with plugin_skills(skills) if req.session.reglages.atelier else contextlib.nullcontext() as plugin:
+            options = self.options(req, can_use_tool, pre_tool_use, plugin)
+            sdk_id = await self._jouer(req, options, emit)
+        if sdk_id is None:
+            raise RunnerError("Claude Code s'est arrêté sans renvoyer de session (est-il connecté ? lance `claude`)")
+        return sdk_id
+
+    async def _jouer(self, req: TurnRequest, options: ClaudeAgentOptions, emit: Emit) -> str | None:
+        sdk_id: str | None = None
+        async for msg in self._query(prompt=req.prompt, options=options):
             if isinstance(msg, SystemMessage):
                 if msg.subtype == "init" and isinstance(msg.data.get("session_id"), str):
                     sdk_id = msg.data["session_id"]
@@ -239,8 +358,6 @@ class ClaudeRunner:
                 if msg.is_error:
                     detail = "; ".join(msg.errors or []) or msg.result or msg.subtype
                     raise RunnerError(f"Claude Code a échoué : {detail}")
-        if sdk_id is None:
-            raise RunnerError("Claude Code s'est arrêté sans renvoyer de session (est-il connecté ? lance `claude`)")
         return sdk_id
 
 

@@ -107,6 +107,16 @@ réseau »), `/api/machines/<id>/atelier/demande` ouvre une session sur ce serve
 garde-fou, et la demande d'accord montre le changement. En conteneur, ces trois éléments restent sur l'hôte,
 montés dans le conteneur.
 
+Chaque session charge l'atelier de la machine où tourne Claude : ses agents (option `agents` du SDK), ses
+skills (présentées comme un plugin local le temps du tour) et son `CLAUDE.md` (ajouté au prompt système). Aucun
+réglage du disque n'est lu (`setting_sources=[]`), donc ni hook ni règle d'autorisation ne contourne le
+garde-fou. À l'ouverture, une session peut aussi choisir son modèle, son effort, des consignes en plus, ou
+se passer de l'atelier (`reglages`). Une sous-session reprend le modèle et l'effort de l'orchestrateur.
+L'arbre (`/api/sessions/tree`) montre, pour chaque session, les sous-agents lancés, les skills utilisées,
+le nombre d'appels d'outils et les demandes d'accord en attente. `POST /api/principal` met en place la
+session principale sur le nœud de contact (ou renvoie celle déjà ouverte) : elle fait le point sur les
+machines et les sessions, puis confie chaque tâche à une sous-session que tu valides.
+
 Pour savoir ce qui tourne sur un serveur ou un nœud, `/api/machines/<id>/services` lit en lecture seule, par
 SSH, ses services systemd (actifs, arrêtés, en échec, installés), ses conteneurs (Podman, Docker) et ses ports
 en écoute. Les services courants (Grafana, Prometheus, Node exporter, Slurm, NFS…) sont repérés par leur nom.
