@@ -72,6 +72,16 @@ class Machine(BaseModel):
     last_seen: str | None = None
 
 
+class Reglages(BaseModel):
+    """Personnalisation d'une session : modèle, effort, consignes ajoutées, et chargement de l'atelier de la
+    machine où tourne Claude (agents et skills de son ~/.claude, son CLAUDE.md)."""
+
+    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9.\-\[\]_]{1,64}$")
+    effort: str | None = Field(default=None, pattern=r"^(low|medium|high|xhigh|max)$")
+    consignes: str | None = Field(default=None, max_length=10_000)
+    atelier: bool = True
+
+
 class Session(BaseModel):
     id: str
     title: str
@@ -85,6 +95,7 @@ class Session(BaseModel):
     sdk_session_id: str | None = None
     # Machine où tourne Claude, si ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH.
     runs_on: str | None = None
+    reglages: Reglages = Field(default_factory=Reglages)
     created_at: str
     updated_at: str | None = None  # dernière activité (événement ou changement d'état)
 
@@ -177,6 +188,14 @@ class AtelierDemande(BaseModel):
     consigne: str = Field(min_length=1, max_length=10_000)
 
 
+class PrincipalCreate(BaseModel):
+    """Mettre en place la session principale d'un coup : sur le nœud de contact, avec une consigne par défaut."""
+
+    prompt: str | None = Field(default=None, max_length=20_000)
+    cwd: str | None = Field(default=None, max_length=1024)
+    reglages: Reglages = Field(default_factory=Reglages)
+
+
 class SessionCreate(BaseModel):
     kind: SessionKind
     machine_id: str
@@ -187,6 +206,7 @@ class SessionCreate(BaseModel):
     permission_mode: str = Field(default="default", pattern=r"^(default|plan|acceptEdits)$")
     # Pour un nœud : Claude tourne par défaut sur son serveur, qui agit par SSH ; True = sur le nœud lui-même.
     on_node: bool = False
+    reglages: Reglages = Field(default_factory=Reglages)
 
 
 class MessageCreate(BaseModel):
@@ -202,6 +222,12 @@ class SessionNode(Session):
     """Une session avec ses enfants, pour dessiner l'arbre."""
 
     children: list[SessionNode] = Field(default_factory=list)
+    # Ce qui s'est passé dans la session, pour la vue d'ensemble : sous-agents lancés (Agent/Task), skills
+    # utilisées, nombre d'appels d'outils et demandes d'accord en attente.
+    agents: list[str] = Field(default_factory=list)
+    skills: list[str] = Field(default_factory=list)
+    outils: int = 0
+    en_attente: int = 0
 
 
 class ApprovalDecision(StrEnum):

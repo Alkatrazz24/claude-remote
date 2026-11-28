@@ -16,6 +16,8 @@ from .models import (
     ForkCreate,
     Machine,
     MachineKind,
+    MachineRole,
+    PrincipalCreate,
     Session,
     SessionCreate,
     SessionKind,
@@ -33,6 +35,13 @@ SUB_BRIEF = (
     "Consigne de l'orchestrateur (session « {parent} ») :\n{prompt}\n\n"
     "Tu es une sous-session de claude-remote. Quand tu as fini, appelle une seule fois l'outil "
     "return_result avec un résumé court de ce que tu as trouvé ou fait."
+)
+
+
+PRINCIPAL_BRIEF = (
+    "Fais le point : avec list_sessions, liste les machines (serveurs et leurs nœuds) et les sessions en cours, "
+    "en signalant celles qui attendent un accord ou ont échoué. Puis attends mes consignes : chaque tâche "
+    "sur une machine passera par une sous-session que je validerai."
 )
 
 
@@ -97,7 +106,16 @@ class SessionManager:
         return s
 
     def tree(self) -> list[SessionNode]:
-        nodes = {s.id: SessionNode(**s.model_dump()) for s in self.store.list_sessions()}
+        activite = self.store.activite()
+        attente: dict[str, int] = {}
+        for a in self.store.list_approvals(pending_only=True):
+            attente[a.session_id] = attente.get(a.session_id, 0) + 1
+        nodes: dict[str, SessionNode] = {}
+        for s in self.store.list_sessions():
+            agents, skills, outils = activite.get(s.id, ([], [], 0))
+            nodes[s.id] = SessionNode(
+                **s.model_dump(), agents=agents, skills=skills, outils=outils, en_attente=attente.get(s.id, 0)
+            )
         roots: list[SessionNode] = []
         for node in nodes.values():
             parent = nodes.get(node.parent_id) if node.parent_id else None
@@ -121,11 +139,7 @@ class SessionManager:
             raise SessionError(400, f"une session « {data.kind.value} » n'a pas de parent")
         if data.kind is SessionKind.PRINCIPAL and self._open_principal() is not None:
             raise SessionError(409, "une session principale est déjà ouverte")
-        runs_on = None
-        if machine.kind is MachineKind.NOEUD and machine.parent_id and not data.on_node:
-            if self.store.get_machine(machine.parent_id) is None:
-                raise SessionError(409, f"le serveur {machine.parent_id} du nœud {machine.id} est introuvable")
-            runs_on = machine.parent_id  # Claude tourne sur le serveur et agit sur le nœud par SSH
+        runs_on = self._runs_on(machine, data.on_node)
 
         session = self.store.add_session(
             Session(
@@ -138,12 +152,42 @@ class SessionManager:
                 permission_mode=data.permission_mode,
                 status=SessionStatus.WAITING_INPUT,
                 runs_on=runs_on,
+                reglages=data.reglages,
                 created_at=now(),
             )
         )
         self._publish_session(session)
         await self._start_turn(session, data.prompt)
         return self.get(session.id)
+
+    async def principal(self, data: PrincipalCreate) -> tuple[Session, bool]:
+        """Met en place la session principale sur le nœud de contact, ou renvoie celle déjà ouverte.
+        Renvoie (session, créée)."""
+        ouverte = self._open_principal()
+        if ouverte is not None:
+            return ouverte, False
+        contact = next((m for m in self.store.list_machines() if m.role is MachineRole.CONTACT), None)
+        if contact is None:
+            raise SessionError(409, "pas de nœud de contact : la session principale n'a pas où tourner")
+        cree = await self.create(
+            SessionCreate(
+                kind=SessionKind.PRINCIPAL,
+                machine_id=contact.id,
+                prompt=data.prompt or PRINCIPAL_BRIEF,
+                title="Session principale",
+                cwd=data.cwd or "/root",
+                reglages=data.reglages,
+            )
+        )
+        return cree, True
+
+    def _runs_on(self, machine: Machine, on_node: bool) -> str | None:
+        """Où tourne Claude pour une session sur `machine` : sur un nœud, par défaut son serveur (qui agit par SSH)."""
+        if machine.kind is not MachineKind.NOEUD or not machine.parent_id or on_node:
+            return None
+        if self.store.get_machine(machine.parent_id) is None:
+            raise SessionError(409, f"le serveur {machine.parent_id} du nœud {machine.id} est introuvable")
+        return machine.parent_id
 
     async def fork(self, parent_id: str, data: ForkCreate) -> Session:
         parent = self.get(parent_id)
@@ -161,6 +205,7 @@ class SessionManager:
                 status=SessionStatus.WAITING_INPUT,
                 fork_point=self.store.count_events(parent.id),
                 runs_on=parent.runs_on,  # même endroit que le parent
+                reglages=parent.reglages,
                 created_at=now(),
             )
         )
@@ -206,7 +251,7 @@ class SessionManager:
             + (f" · parent {s.parent_id}" if s.parent_id else "")
             for s in self.store.list_sessions()
         ]
-        machines = ", ".join(f"{m.id} ({m.role.value})" for m in self.store.list_machines())
+        machines = ", ".join(_decrire(m) for m in self.store.list_machines())
         return f"Machines : {machines}\nSessions :\n" + ("\n".join(lines) or "(aucune)")
 
     async def return_result(self, session_id: str, summary: str) -> str:
@@ -290,6 +335,8 @@ class SessionManager:
         return decided
 
     async def _create_sub(self, parent: Session, d: dict[str, Any]) -> Session:
+        machine = self.store.get_machine(str(d["machine_id"]))
+        runs_on = self._runs_on(machine, False) if machine is not None else None
         session = self.store.add_session(
             Session(
                 id=_new_id(),
@@ -300,6 +347,9 @@ class SessionManager:
                 cwd=str(d["cwd"]),
                 permission_mode=parent.permission_mode,
                 status=SessionStatus.WAITING_INPUT,
+                runs_on=runs_on,
+                # Même modèle et même effort que l'orchestrateur ; l'atelier est celui de sa propre machine.
+                reglages=parent.reglages.model_copy(update={"consignes": None}),
                 created_at=now(),
             )
         )
@@ -398,6 +448,14 @@ class SessionManager:
 
     def _publish_session(self, session: Session) -> None:
         self.bus.publish({"type": "session", "session": session.model_dump(mode="json")})
+
+
+def _decrire(m: Machine) -> str:
+    if m.role is MachineRole.CONTACT:
+        return f"{m.id} (nœud de contact)"
+    if m.kind is MachineKind.NOEUD:
+        return f"{m.id} (nœud" + (f" du serveur {m.parent_id})" if m.parent_id else ")")
+    return f"{m.id} (serveur)" if m.kind is MachineKind.SERVEUR else f"{m.id} ({m.role.value})"
 
 
 def _new_id() -> str:

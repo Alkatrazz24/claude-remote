@@ -105,7 +105,7 @@ def test_bash_passe_par_le_classement_des_commandes() -> None:
 
 
 def test_outils_de_lecture() -> None:
-    for name in ("Read", "Glob", "Grep", "TodoWrite", "WebSearch", "Task"):
+    for name in ("Read", "Glob", "Grep", "TodoWrite", "WebSearch", "Task", "Agent", "Skill"):
         assert classify(name, {"file_path": "/root/notes.md"}).decision == "allow"
 
 

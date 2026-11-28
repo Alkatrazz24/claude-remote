@@ -201,3 +201,79 @@ async def test_node_session_runs_on_its_server_by_default() -> None:
     )
     await manager.drain()
     assert n.runs_on is None and runners["gpu-1"].calls[0].prompt == "Sur place"
+
+
+async def test_tree_shows_agents_skills_and_settings(manager: SessionManager, runner: FakeRunner) -> None:
+    from claude_remote.models import Reglages
+    from claude_remote.runner import Step
+
+    runner.when(
+        "réseau",
+        Step("tool", data={"name": "Agent", "input": {"subagent_type": "reseau-s01", "prompt": "VLAN ?"}}),
+        Step("tool", data={"name": "Task", "input": {"prompt": "sans type"}}),
+        Step("tool", data={"name": "Skill", "input": {"skill": "atelier:sauvegarde"}}),
+        tool("Bash", "ip -br a", "eth0 UP"),
+        say("Fait."),
+    )
+    reglages = Reglages(model="opus", effort="high", consignes="Réponds en français.")
+    s = await manager.create(
+        SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="main", prompt="Fais le réseau", reglages=reglages)
+    )
+    await manager.drain()
+    assert runner.calls[-1].session.reglages == reglages  # transmis à l'exécuteur
+    assert manager.get(s.id).reglages == reglages  # gardé en base
+    (node,) = [n for n in manager.tree() if n.id == s.id]
+    assert node.agents == ["general-purpose", "reseau-s01"]
+    assert node.skills == ["atelier:sauvegarde"]
+    assert node.outils == 4 and node.en_attente == 0
+
+    f = await manager.fork(s.id, ForkCreate(prompt="Autre piste"))
+    assert f.reglages == reglages  # un fork garde les réglages
+
+
+async def test_setup_principal_creates_once(manager: SessionManager, runner: FakeRunner) -> None:
+    from claude_remote.manager import PRINCIPAL_BRIEF
+    from claude_remote.models import PrincipalCreate, Reglages
+
+    s, cree = await manager.principal(PrincipalCreate(reglages=Reglages(model="opus")))
+    await manager.drain()
+    assert cree and s.kind is SessionKind.PRINCIPAL and s.machine_id == "main" and s.title == "Session principale"
+    assert runner.calls[-1].prompt == PRINCIPAL_BRIEF and s.reglages.model == "opus"
+    encore, cree = await manager.principal(PrincipalCreate(prompt="autre"))
+    assert not cree and encore.id == s.id and len(runner.calls) == 1  # rien de relancé
+
+
+async def test_sub_session_on_node_runs_on_its_server() -> None:
+    from claude_remote.models import Machine, MachineKind, MachineRole, Reglages
+    from claude_remote.runner import use
+    from claude_remote.store import Store
+
+    store = Store()
+    store.add_machine(Machine(id="main", name="main", role=MachineRole.CONTACT))
+    store.add_machine(
+        Machine(id="s01", name="s01", role=MachineRole.RELAY, kind=MachineKind.SERVEUR, ssh_target="root@10.0.0.1")
+    )
+    store.add_machine(
+        Machine(
+            id="n1", name="n1", role=MachineRole.RELAY, kind=MachineKind.NOEUD, parent_id="s01", ssh_target="root@n1"
+        )
+    )
+    runners = {"main": FakeRunner(), "s01": FakeRunner(), "n1": FakeRunner()}
+    runners["main"].when("disques", use("start_subsession", machine_id="n1", prompt="Vérifie les disques", title="n1"))
+    manager = SessionManager(store, lambda m: runners[m.id])
+    reglages = Reglages(model="opus", consignes="Seulement pour l'orchestrateur")
+    p = await manager.create(
+        SessionCreate(kind=SessionKind.PRINCIPAL, machine_id="main", prompt="Les disques de n1", reglages=reglages)
+    )
+    await manager.drain()
+    (demande,) = store.list_approvals(pending_only=True)
+    assert manager.tree()[0].en_attente == 1
+    from claude_remote.models import ApprovalDecision
+
+    await manager.decide(demande.id, ApprovalDecision.APPROVED)
+    await manager.drain()
+    (sub,) = [s for s in store.list_sessions() if s.parent_id == p.id]
+    assert (sub.machine_id, sub.runs_on) == ("n1", "s01")
+    assert sub.reglages.model == "opus" and sub.reglages.consignes is None
+    assert runners["s01"].calls and not runners["n1"].calls
+    assert "n1 (nœud du serveur s01)" in await manager.list_sessions()

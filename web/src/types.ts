@@ -58,6 +58,7 @@ export interface Session {
   sdk_session_id: string | null;
   /** Machine où tourne Claude quand ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH. */
   runs_on?: string | null;
+  reglages?: Reglages;
   created_at: string;
   updated_at: string | null;
 }
@@ -80,6 +81,29 @@ export interface SessionCreate {
   title?: string;
   /** Pour un nœud : Claude sur le nœud lui-même plutôt que sur son serveur. */
   on_node?: boolean;
+  reglages?: Partial<Reglages>;
+}
+
+/** Personnalisation d'une session : modèle, effort, consignes ajoutées au prompt système, et chargement de
+ * l'atelier de la machine où tourne Claude (agents et skills de son ~/.claude, son CLAUDE.md). */
+export interface Reglages {
+  model: string | null;
+  effort: "low" | "medium" | "high" | "xhigh" | "max" | null;
+  consignes: string | null;
+  atelier: boolean;
+}
+
+/** Une session de l'arbre (`/api/sessions/tree`), avec ce qui s'y est passé. */
+export interface SessionNode extends Session {
+  children: SessionNode[];
+  /** Sous-agents lancés (outil Agent/Task), par leur type ; « general-purpose » sans type précisé. */
+  agents: string[];
+  /** Skills utilisées (outil Skill). */
+  skills: string[];
+  /** Nombre d'appels d'outils. */
+  outils: number;
+  /** Demandes d'accord en attente. */
+  en_attente: number;
 }
 
 export type LiveMessage = { type: "session"; session: Session } | { type: "event"; event: SessionEvent };
