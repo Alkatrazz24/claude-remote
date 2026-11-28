@@ -29,6 +29,8 @@ test("démarrer la session principale et voir Claude répondre", async ({ page }
 test("forker ici crée une branche sans toucher à l'origine", async ({ page }) => {
   await page.goto("/"); // l'écran par défaut est la principale ouverte
   await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
+  // Attendre que tout l'historique soit affiché avant de compter les messages.
+  await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
   const before = await page.locator(".msgs > *").count();
 
   await page.getByRole("button", { name: "Forker ici" }).click();
