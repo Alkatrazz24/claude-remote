@@ -12,7 +12,7 @@ export default defineConfig({
   testDir: "e2e",
   fullyParallel: false,
   workers: 1, // une seule base partagée : les parcours se suivent
-  retries: process.env.CI ? 1 : 0,
+  retries: 0, // parcours en série sur une même base : relancer un seul test n'a pas de sens
   reporter: process.env.CI ? [["list"], ["html", { open: "never" }]] : "list",
   use: { baseURL: `http://127.0.0.1:${PORT}`, trace: "off" },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
