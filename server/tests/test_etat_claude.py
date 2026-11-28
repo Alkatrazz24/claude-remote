@@ -155,3 +155,17 @@ async def test_noeud_de_contact_par_l_api(tmp_path: Path, monkeypatch: pytest.Mo
         assert ws.close_code == 4409
     finally:
         fond.stop()
+
+
+def test_etat_sur_une_machine_vierge(tmp_path: Path) -> None:
+    """Ni claude-remote ni Claude Code : le script répond quand même (code 0), et la machine est joignable."""
+    import subprocess
+
+    from claude_remote.etat_claude import ETAT, analyser
+
+    r = subprocess.run(
+        ["sh", "-c", ETAT], env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin"}, capture_output=True, text=True
+    )
+    assert r.returncode == 0
+    etat = analyser(r.stdout)
+    assert etat.ok and etat.claude_remote is None and etat.claude_code is None

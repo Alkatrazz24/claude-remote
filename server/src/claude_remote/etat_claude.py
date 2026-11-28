@@ -38,7 +38,7 @@ CLAUDE = 'c="$(command -v claude || echo "$HOME/.local/bin/claude")"'
 # Versions de claude-remote et de Claude Code (« absent » si l'un manque), puis l'état de connexion.
 ETAT = (
     f'claude-remote --version 2>/dev/null || echo absent; {CLAUDE}; "$c" --version 2>/dev/null || echo absent; '
-    f'echo {MARQUE}; "$c" auth status 2>/dev/null'
+    f'echo {MARQUE}; "$c" auth status 2>/dev/null || true'  # sans Claude Code : 127, mais la machine répond
 )
 # Installateur officiel de Claude Code (binaire natif, sans Node.js), pour le compte qui le lance.
 INSTALLER_SH = "curl -fsSL https://claude.ai/install.sh | bash"
