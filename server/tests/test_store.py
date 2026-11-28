@@ -74,3 +74,25 @@ def test_old_database_gets_the_jump_host_column(tmp_path) -> None:  # type: igno
     db.close()
     m = Store(path).get_machine("w")
     assert m is not None and m.ssh_target == "root@x" and m.ssh_via is None
+
+
+def test_old_database_gets_the_runs_on_column(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import sqlite3
+
+    path = tmp_path / "ancienne.db"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL)")
+    db.execute(
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, title TEXT NOT NULL, kind TEXT NOT NULL, machine_id TEXT NOT NULL,"
+        " parent_id TEXT, cwd TEXT NOT NULL, permission_mode TEXT NOT NULL, status TEXT NOT NULL, fork_point INTEGER,"
+        " sdk_session_id TEXT, created_at TEXT NOT NULL, updated_at TEXT)"
+    )
+    db.execute("INSERT INTO machines VALUES ('main', 'main', 'contact')")
+    db.execute(
+        "INSERT INTO sessions VALUES ('s', 't', 'principal', 'main', NULL, '/root', 'default', 'done', NULL, NULL,"
+        " '2026-01-01', NULL)"
+    )
+    db.commit()
+    db.close()
+    s = Store(path).get_session("s")
+    assert s is not None and s.runs_on is None

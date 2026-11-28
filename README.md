@@ -92,6 +92,10 @@ un nœud, **poser la clé** de l'app avec le mot de passe de la machine (une seu
 **tester** la connexion, et ouvrir un **terminal** de secours sur la machine (un shell par SSH, avec la
 clé de l'app ; le garde-fou de Claude ne s'y applique pas).
 
+Une session sur un **nœud** tourne par défaut sur **son serveur**, qui agit sur le nœud par SSH (le serveur doit
+donc joindre ses nœuds avec ses propres clés) ; à l'ouverture, tu peux choisir de faire tourner Claude sur le
+nœud lui-même, s'il y est installé.
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 

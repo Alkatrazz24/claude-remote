@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     status TEXT NOT NULL,
     fork_point INTEGER,
     sdk_session_id TEXT,
+    runs_on TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT
 );
@@ -89,6 +90,8 @@ class Store:
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
         if "updated_at" not in cols:  # base créée avant le jalon 3
             self._db.execute("ALTER TABLE sessions ADD COLUMN updated_at TEXT")
+        if "runs_on" not in cols:  # base créée avant les sessions de nœud menées par leur serveur
+            self._db.execute("ALTER TABLE sessions ADD COLUMN runs_on TEXT")
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(approvals)")}
         for col in ("kind TEXT NOT NULL DEFAULT 'tool'", "created_session_id TEXT"):  # jalon 4
             if col.split()[0] not in cols:
@@ -153,7 +156,8 @@ class Store:
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO sessions (id, title, kind, machine_id, parent_id, cwd, permission_mode, status,"
-                " fork_point, sdk_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fork_point, sdk_session_id, runs_on, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     s.id,
                     s.title,
@@ -165,6 +169,7 @@ class Store:
                     s.status.value,
                     s.fork_point,
                     s.sdk_session_id,
+                    s.runs_on,
                     s.created_at,
                     s.updated_at or s.created_at,
                 ),
@@ -307,6 +312,7 @@ def _session(r: sqlite3.Row) -> Session:
         status=SessionStatus(r["status"]),
         fork_point=r["fork_point"],
         sdk_session_id=r["sdk_session_id"],
+        runs_on=r["runs_on"],
         created_at=r["created_at"],
         updated_at=r["updated_at"] or r["created_at"],
     )

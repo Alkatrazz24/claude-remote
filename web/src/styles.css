@@ -230,6 +230,7 @@ a.btn.primary { color: var(--panel) }
 .addm button[type=submit] { justify-self: start }
 .seg { border: 0; padding: 0; margin: 0; display: flex; gap: 12px; align-items: center }
 .seg legend { font-size: .82rem; color: var(--muted); margin-bottom: 4px; padding: 0 }
+.seg.stack { flex-direction: column; align-items: flex-start; gap: 4px; margin-top: 10px }
 .seg label { flex-direction: row; align-items: center; gap: 5px; color: var(--fg); font-size: .9rem }
 .acts { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end }
 .btn.ghost { background: transparent; color: var(--muted) }

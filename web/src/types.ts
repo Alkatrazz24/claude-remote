@@ -56,6 +56,8 @@ export interface Session {
   status: SessionStatus;
   fork_point: number | null;
   sdk_session_id: string | null;
+  /** Machine où tourne Claude quand ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH. */
+  runs_on?: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -76,6 +78,8 @@ export interface SessionCreate {
   cwd?: string;
   permission_mode?: PermissionMode;
   title?: string;
+  /** Pour un nœud : Claude sur le nœud lui-même plutôt que sur son serveur. */
+  on_node?: boolean;
 }
 
 export type LiveMessage = { type: "session"; session: Session } | { type: "event"; event: SessionEvent };

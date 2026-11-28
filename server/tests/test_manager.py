@@ -163,3 +163,41 @@ async def test_bus_sees_session_and_events(manager: SessionManager) -> None:
     statuses = [m["session"]["status"] for m in seen if m["type"] == "session" and m["session"]["id"] == s.id]
     assert statuses == ["waiting_input", "running", "waiting_input"]
     assert [m["event"]["type"] for m in seen if m["type"] == "event"] == ["user_message", "assistant_message"]
+
+
+async def test_node_session_runs_on_its_server_by_default() -> None:
+    from claude_remote.models import Machine, MachineKind, MachineRole
+    from claude_remote.store import Store
+
+    store = Store()
+    store.add_machine(Machine(id="main", name="main", role=MachineRole.CONTACT))
+    serveur = Machine(id="cluster-a", name="cluster-a", role=MachineRole.RELAY, kind=MachineKind.SERVEUR)
+    store.add_machine(serveur.model_copy(update={"ssh_target": "root@10.0.0.1"}))
+    noeud = Machine(id="gpu-1", name="gpu-1", role=MachineRole.RELAY, kind=MachineKind.NOEUD, parent_id="cluster-a")
+    store.add_machine(noeud.model_copy(update={"ssh_target": "root@10.0.0.61:2222"}))
+    runners = {"main": FakeRunner(), "cluster-a": FakeRunner(), "gpu-1": FakeRunner()}
+    manager = SessionManager(store, lambda m: runners[m.id])
+
+    s = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="gpu-1", prompt="Vérifie le GPU"))
+    await manager.drain()
+    assert (s.machine_id, s.runs_on) == ("gpu-1", "cluster-a")
+    premier = runners["cluster-a"].calls[0].prompt
+    assert "nœud gpu-1" in premier and "ssh ssh://root@10.0.0.61:2222" in premier and premier.endswith("Vérifie le GPU")
+    # Le message affiché reste celui de la personne ; le second tour n'a plus la consigne.
+    assert store.list_events(s.id)[0].payload["text"] == "Vérifie le GPU"
+    await manager.send(s.id, "Et la mémoire ?")
+    await manager.drain()
+    assert runners["cluster-a"].calls[1].prompt == "Et la mémoire ?"
+    assert store.get_session(s.id).runs_on == "cluster-a"  # type: ignore[union-attr]
+
+    # Un fork reste là où l'historique vit : sur le serveur.
+    f = await manager.fork(s.id, ForkCreate(prompt="Autre piste"))
+    await manager.drain()
+    assert f.runs_on == "cluster-a" and len(runners["cluster-a"].calls) == 3
+
+    # Sur demande, Claude tourne sur le nœud lui-même.
+    n = await manager.create(
+        SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="gpu-1", prompt="Sur place", on_node=True)
+    )
+    await manager.drain()
+    assert n.runs_on is None and runners["gpu-1"].calls[0].prompt == "Sur place"
