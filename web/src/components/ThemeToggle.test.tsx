@@ -12,11 +12,11 @@ describe("ThemeToggle", () => {
   it("passe de système à clair, sombre, puis système", async () => {
     render(<ThemeToggle />);
     const b = screen.getByRole("button");
-    expect(b).toHaveTextContent("Thème : système");
+    expect(b).toHaveAccessibleName("Thème : système");
     expect(document.documentElement.dataset.theme).toBeUndefined();
 
     await userEvent.click(b);
-    expect(b).toHaveTextContent("Thème : clair");
+    expect(b).toHaveAccessibleName("Thème : clair");
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(localStorage.getItem("claude-remote.theme")).toBe("clair");
 
@@ -31,7 +31,7 @@ describe("ThemeToggle", () => {
   it("reprend le choix enregistré", () => {
     localStorage.setItem("claude-remote.theme", "sombre");
     render(<ThemeToggle />);
-    expect(screen.getByRole("button")).toHaveTextContent("Thème : sombre");
+    expect(screen.getByRole("button")).toHaveAccessibleName("Thème : sombre");
     expect(document.documentElement.dataset.theme).toBe("dark");
   });
 });

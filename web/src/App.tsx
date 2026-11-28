@@ -3,13 +3,17 @@ import { api, getToken, setToken } from "./api";
 import { ToastProvider } from "./components/bits";
 import { Login } from "./components/Login";
 import { CatalogueView, type CatalogueTab } from "./components/CatalogueView";
+import { DesignView } from "./components/DesignView";
+import { EnsembleView } from "./components/EnsembleView";
 import { EnvView, type EnvTab } from "./components/EnvView";
 import { MachinesView } from "./components/MachinesView";
 import { NewSession, openPrincipal } from "./components/NewSession";
 import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
+import { Topbar } from "./components/Topbar";
 import { TreeView } from "./components/TreeView";
 import type { Session } from "./types";
+import { envCourant } from "./environnements";
 import { installCommand } from "./labels";
 import { useLive } from "./useLive";
 
@@ -33,7 +37,6 @@ type Auth = "checking" | "needed" | "failed" | "ok";
 export function App() {
   const [auth, setAuth] = useState<Auth>("checking");
   const route = useHash();
-  const [fresh, setFresh] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -53,8 +56,6 @@ export function App() {
   const onCreated = useCallback(
     (s: Session) => {
       dispatch({ type: "session", session: s, ifMissing: true });
-      setFresh(s.id);
-      setTimeout(() => setFresh(null), 1600);
       location.hash = `#/session/${s.id}`;
     },
     [dispatch],
@@ -65,10 +66,11 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|ensemble|design|machines(\/ajout)?|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
+  const env = envCourant(screen, state.machines, state.sessions);
   const sessionId = screen.startsWith("session/") ? screen.slice(8) : null;
   const session = sessionId ? state.sessions[sessionId] : undefined;
 
@@ -112,22 +114,26 @@ export function App() {
         />
       </Suspense>
     );
-  } else if (screen === "machines")
+  } else if (screen.startsWith("machines"))
     body = (
       <MachinesView
         machines={state.machines}
         sessions={sessions}
+        ajout={screen === "machines/ajout"}
         onChanged={(machines) => dispatch({ type: "machines", machines })}
       />
     );
+  else if (screen === "ensemble") body = <EnsembleView machines={state.machines} sessions={sessions} />;
+  else if (screen === "design") body = <DesignView />;
   else body = <NewSession machines={state.machines} sessions={sessions} onCreated={onCreated} reducedMotion={reducedMotion} />;
 
   return (
     <ToastProvider>
       <div className="app">
-        <Sidebar route={screen} sessions={sessions} machines={state.machines} live={state.live} fresh={fresh} waiting={waiting} />
+        <Sidebar route={screen} env={env} sessions={sessions} machines={state.machines} live={state.live} waiting={waiting} />
         <main>
-          <div className="screen" key={screen}>
+          <Topbar route={screen} env={env} machines={state.machines} sessions={sessions} />
+          <div className="screen view enter" key={screen}>
             {body}
           </div>
         </main>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Ic } from "./Icones";
 
 type Theme = "systeme" | "clair" | "sombre";
 const KEY = "claude-remote.theme";
@@ -38,8 +39,8 @@ export function ThemeToggle() {
     }
   }, [theme]);
   return (
-    <button type="button" className="theme-toggle" onClick={() => setTheme(NEXT[theme])}>
-      {LABEL[theme]}
+    <button type="button" className="icon-btn" aria-label={LABEL[theme]} title={LABEL[theme]} onClick={() => setTheme(NEXT[theme])}>
+      <Ic n={theme === "clair" ? "soleil" : theme === "sombre" ? "lune" : "ecran"} />
     </button>
   );
 }

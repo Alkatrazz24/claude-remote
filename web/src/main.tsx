@@ -12,6 +12,7 @@ import { Root } from "./Root";
 import "./theme/tokens.css";
 import "./styles.css";
 import "./theme/motion.css";
+import "./theme/maquette.css";
 
 initTheme();
 

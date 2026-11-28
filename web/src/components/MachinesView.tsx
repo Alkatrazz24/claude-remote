@@ -9,6 +9,7 @@ interface Props {
   machines: Machine[];
   sessions: Session[];
   onChanged: (machines: Machine[]) => void;
+  ajout?: boolean; // ouvre directement l'ajout d'une machine
 }
 
 type Note = { ok: boolean; text: string };
@@ -103,8 +104,8 @@ function ClaudeCell({ m, check }: { m: Machine; check?: MachineCheck }) {
   );
 }
 
-export function MachinesView({ machines, sessions, onChanged }: Props) {
-  const [adding, setAdding] = useState(false);
+export function MachinesView({ machines, sessions, onChanged, ajout }: Props) {
+  const [adding, setAdding] = useState(!!ajout);
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [keyFor, setKeyFor] = useState<string | null>(null);
