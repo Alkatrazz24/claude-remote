@@ -161,6 +161,11 @@ Le client ne garde rien. Chaque serveur garde ses sessions, son garde-fou et ses
 chacun a son propre mot de passe, que le navigateur retient séparément. Le client n'écoute que sur ton
 poste.
 
+## Tester une installation de A à Z
+
+[`docs/recette.md`](docs/recette.md) : la recette complète, à dérouler sur de vraies machines (ou des VM
+neuves), du poste au nœud, avec le résultat attendu à chaque étape.
+
 ## Essayer en local (faux Claude, rien n'est envoyé à Anthropic)
 
 ```bash
