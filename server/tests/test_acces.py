@@ -183,9 +183,13 @@ async def test_poser_la_cle(sshd: tuple[int, Path], tmp_path: Path) -> None:
     known = tmp_path / "known_hosts"
     m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
 
-    with pytest.raises(AccesError, match="mot de passe refusé"):
+    with pytest.raises(AccesError, match=r"127\.0\.0\.1 refuse le mot de passe"):
         await poser_cle(m, None, "mauvais", cle, known)
     assert not (maison / ".ssh" / "authorized_keys").exists()
+
+    # Par un rebond qui n'a pas encore la clé de l'app : c'est le rebond qui est nommé, pas le mot de passe.
+    with pytest.raises(AccesError, match=r"le serveur 127\.0\.0\.1 refuse la clé de l.app"):
+        await poser_cle(m, f"root@127.0.0.1:{port}", MOT_DE_PASSE, cle, known)
 
     await poser_cle(m, None, MOT_DE_PASSE, cle, known)
     await poser_cle(m, None, MOT_DE_PASSE, cle, known)  # relancée : pas de doublon

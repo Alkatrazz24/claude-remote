@@ -199,9 +199,14 @@ async def _connecter(
         if via:
             vuser, vhote, vport = decouper(via)
             vcle = await _cle_hote(vhote, vport, None, known_hosts)
-            tunnel = await asyncssh.connect(
-                vhote, vport, username=vuser, client_keys=[str(cle)], known_hosts=([vcle], [], []), agent_path=None
-            )
+            try:
+                tunnel = await asyncssh.connect(
+                    vhote, vport, username=vuser, client_keys=[str(cle)], known_hosts=([vcle], [], []), agent_path=None
+                )
+            except asyncssh.PermissionDenied as exc:
+                raise AccesError(
+                    f"le serveur {vhote} refuse la clé de l'app : pose d'abord la clé sur le serveur, puis sur ce nœud"
+                ) from exc
         hcle = await _cle_hote(hote, port, tunnel, known_hosts)
         async with asyncssh.connect(
             hote,
@@ -228,7 +233,12 @@ async def poser_cle(
 ) -> None:
     """Ajoute la clé publique de l'app sur la machine, en se connectant une fois avec son mot de passe.
     Le rebond, lui, doit déjà accepter la clé de l'app (on pose la clé du serveur avant celle de ses nœuds)."""
-    refus = "mot de passe refusé" + (" (ou clé de l'app refusée par le rebond)" if via else "")
+    hote = decouper(machine.ssh_target or "")[1]
+    refus = (
+        f"{hote} refuse le mot de passe. S'il est bon, la machine interdit sans doute la connexion par mot de passe "
+        "(PermitRootLogin prohibit-password pour root) : copie la clé de l'app et ajoute-la à la main dans "
+        "~/.ssh/authorized_keys"
+    )
     auth = {"password": password, "client_keys": None, "preferred_auth": ["password", "keyboard-interactive"]}
     with _erreurs(refus):
         async with asyncio.timeout(secondes), _connecter(machine, via, cle, known_hosts, **auth) as conn:
