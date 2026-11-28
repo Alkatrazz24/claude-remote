@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS machines (
     name TEXT NOT NULL,
     role TEXT NOT NULL,
     ssh_target TEXT,
+    ssh_via TEXT,
     claude_code_version TEXT,
     last_seen TEXT
 );
@@ -89,6 +90,9 @@ class Store:
         for col in ("kind TEXT NOT NULL DEFAULT 'tool'", "created_session_id TEXT"):  # jalon 4
             if col.split()[0] not in cols:
                 self._db.execute(f"ALTER TABLE approvals ADD COLUMN {col}")
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(machines)")}
+        if "ssh_via" not in cols:  # base créée avant les rebonds SSH
+            self._db.execute("ALTER TABLE machines ADD COLUMN ssh_via TEXT")
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -98,14 +102,17 @@ class Store:
     def add_machine(self, m: Machine) -> Machine:
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO machines (id, name, role, ssh_target, claude_code_version) VALUES (?, ?, ?, ?, ?)",
-                (m.id, m.name, m.role.value, m.ssh_target, m.claude_code_version),
+                "INSERT INTO machines (id, name, role, ssh_target, ssh_via, claude_code_version) "
+                "VALUES (?, ?, ?, ?, ?, ?)",
+                (m.id, m.name, m.role.value, m.ssh_target, m.ssh_via, m.claude_code_version),
             )
         return m
 
-    def set_ssh_target(self, machine_id: str, ssh_target: str | None) -> None:
+    def set_ssh_target(self, machine_id: str, ssh_target: str | None, ssh_via: str | None = None) -> None:
         with self._lock, self._db:
-            self._db.execute("UPDATE machines SET ssh_target = ? WHERE id = ?", (ssh_target, machine_id))
+            self._db.execute(
+                "UPDATE machines SET ssh_target = ?, ssh_via = ? WHERE id = ?", (ssh_target, ssh_via, machine_id)
+            )
 
     def get_machine(self, machine_id: str) -> Machine | None:
         row = self._db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
@@ -254,6 +261,7 @@ def _machine(r: sqlite3.Row) -> Machine:
         name=r["name"],
         role=MachineRole(r["role"]),
         ssh_target=r["ssh_target"],
+        ssh_via=r["ssh_via"],
         claude_code_version=r["claude_code_version"],
     )
 

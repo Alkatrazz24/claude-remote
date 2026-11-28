@@ -57,12 +57,39 @@ déclare-les en relais SSH : `claude-remote` et Claude Code installés sur chaqu
 ci-dessus), une clé SSH dans le conteneur (volume sur `/root/.ssh`), puis `--relay`. Pour piloter une seule machine directement,
 préfère le script d'installation.
 
+## Ton poste comme nœud de contact (plusieurs clusters)
+
+Trois types de machines : le **client** (le navigateur), le **nœud de contact** (là où tourne
+`claude-remote serve` et la session principale) et les **nœuds** qu'il pilote par SSH, appelés **relais**.
+Pour piloter plusieurs clusters sur des réseaux qui ne se voient pas, fais de ton poste le nœud de contact :
+la session principale tourne sur ton poste, et chaque sous-session part sur la machine choisie.
+
+1. Sur chaque machine à piloter : claude-remote et Claude Code connecté avec ton abonnement (le script
+   d'installation ci-dessus le fait, et met `claude-remote` dans le `PATH`).
+2. Sur ton poste : Claude Code connecté (`claude` puis `/login`), puis le serveur avec la liste des relais.
+   Un nœud que ton poste ne joint pas directement passe en rebond par le serveur de son cluster (`via=`,
+   l'équivalent de `ssh -J`).
+
+```bash
+cd web && npm ci && npm run build && cd ../server
+uv run claude-remote serve --contact poste --ssh "ssh -i ~/.ssh/ma_cle" \
+  --relay cluster-a=root@10.0.0.1 \
+  --relay gpu-1=root@10.0.0.61,via=root@10.0.0.1 \
+  --relay cluster-b=root@10.1.0.1
+# puis http://127.0.0.1:8790
+```
+
+Sous Windows (PowerShell), une commande par ligne, `npm.cmd` si les scripts sont bloqués, et le chemin de
+la clé écrit tel quel (`--ssh "ssh -i $HOME\.ssh\ma_cle"`).
+
+Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
+de toutes les machines, sont dans le même arbre.
+
 ## Plusieurs serveurs depuis ton poste (mode client)
 
-Trois types de machines : le **client** (ton poste, avec le navigateur), le **serveur** ou nœud de contact
-(là où tourne `claude-remote serve`) et les **nœuds** qu'il pilote (les relais). Un serveur ne pilote que
-les nœuds qu'il joint par SSH. Si tu as plusieurs clusters, sur des réseaux qui ne se voient pas, installe
-un serveur dans chacun et regroupe-les sur ton poste :
+Si chaque cluster a déjà son propre nœud de contact, le mode client les regroupe sur ton poste, sans
+session à lui : il n'affiche que leurs interfaces.
+
 
 ```bash
 git clone https://github.com/Alkatrazz24/claude-remote && cd claude-remote

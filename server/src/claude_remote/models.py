@@ -47,11 +47,17 @@ class EventType(StrEnum):
     PERMISSION_DECISION = "permission_decision"  # sa réponse : autorisé ou refusé
 
 
+# Une destination SSH (`utilisateur@hôte`, `hôte`, `utilisateur@hôte:port` pour un rebond) : ni espace, ni
+# tiret au début, pour qu'elle ne puisse jamais passer pour une option de `ssh`.
+SSH_DEST = r"^[A-Za-z0-9_.@:\[\]%+]+$"
+
+
 class Machine(BaseModel):
     id: str
     name: str
     role: MachineRole
     ssh_target: str | None = None  # ex. « root@10.0.0.2 » ; vide pour le nœud de contact
+    ssh_via: str | None = None  # rebond SSH (`ssh -J`), ex. « root@10.0.0.1 », pour un nœud joint par un autre
     claude_code_version: str | None = None
 
 
@@ -82,7 +88,8 @@ class MachineCreate(BaseModel):
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     name: str = Field(min_length=1, max_length=64)
     role: MachineRole = MachineRole.RELAY
-    ssh_target: str | None = Field(default=None, max_length=255)
+    ssh_target: str | None = Field(default=None, max_length=255, pattern=SSH_DEST)
+    ssh_via: str | None = Field(default=None, max_length=255, pattern=SSH_DEST)
 
 
 class SessionCreate(BaseModel):

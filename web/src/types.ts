@@ -22,6 +22,7 @@ export interface Machine {
   name: string;
   role: MachineRole;
   ssh_target: string | null;
+  ssh_via?: string | null; // rebond SSH : le nœud est joint en passant par cette machine
   claude_code_version: string | null;
 }
 

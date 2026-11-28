@@ -209,3 +209,15 @@ async def test_relay_command_over_real_pipes(store: Store) -> None:
     events = store.list_events(s.id)
     assert manager.get(s.id).status is SessionStatus.WAITING_INPUT, events[-1].payload
     assert any("md0 est sain" in e.payload.get("text", "") for e in events)
+
+
+def test_ssh_command_with_and_without_jump_host() -> None:
+    from claude_remote.relay import ssh_command
+
+    assert ssh_command("root@10.0.0.2") == [
+        "ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "--", "root@10.0.0.2", "claude-remote relay"
+    ]  # fmt: skip
+    cmd = ssh_command("root@10.0.0.61", "claude-remote relay", via="root@10.0.0.1", ssh=["ssh", "-i", "cle"])
+    assert cmd[:3] == ["ssh", "-i", "cle"]
+    assert cmd[cmd.index("-J") + 1] == "root@10.0.0.1"
+    assert cmd[-3:] == ["--", "root@10.0.0.61", "claude-remote relay"]

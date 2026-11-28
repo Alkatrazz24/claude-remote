@@ -26,7 +26,7 @@ import contextlib
 import itertools
 import json
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
 from .models import EventType, Session
@@ -176,19 +176,26 @@ class _Turn:
         self.calls: set[asyncio.Task[None]] = set()
 
 
-def ssh_connect(target: str, command: str = "claude-remote relay") -> Connect:
-    """Ouvre le canal : `ssh -T <cible> <commande>`, sans mot de passe (clé SSH uniquement)."""
+def ssh_command(
+    target: str, command: str = "claude-remote relay", via: str | None = None, ssh: Sequence[str] = ("ssh",)
+) -> list[str]:
+    """`ssh -T [-J <rebond>] -- <cible> <commande>`, sans mot de passe (clé SSH uniquement). Le rebond
+    joint un nœud que seul un autre voit (un nœud derrière son serveur). `--` empêche une cible de passer
+    pour une option."""
+    args = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
+    if via:
+        args += ["-J", via]
+    return [*args, "--", target, command]
+
+
+def ssh_connect(
+    target: str, command: str = "claude-remote relay", via: str | None = None, ssh: Sequence[str] = ("ssh",)
+) -> Connect:
+    """Ouvre le canal vers le relais avec `ssh_command`."""
 
     async def connect() -> tuple[Reader, Writer, Callable[[], None]]:
         proc = await asyncio.create_subprocess_exec(
-            "ssh",
-            "-T",
-            "-o",
-            "BatchMode=yes",
-            "-o",
-            "ServerAliveInterval=30",
-            target,
-            command,
+            *ssh_command(target, command, via, ssh),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             limit=MAX_LINE,

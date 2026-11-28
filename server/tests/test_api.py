@@ -22,6 +22,13 @@ async def test_machines(client: httpx.AsyncClient) -> None:
     assert r.status_code == 201 and r.json()["role"] == "relay"
     assert (await client.post("/api/machines", json={"id": "gpu-02", "name": "x"})).status_code == 409
     assert (await client.post("/api/machines", json={"id": "Pas Bon!", "name": "x"})).status_code == 422
+    r = await client.post(
+        "/api/machines",
+        json={"id": "gpu-3", "name": "gpu-3", "ssh_target": "root@10.0.0.61", "ssh_via": "root@10.0.0.1"},
+    )
+    assert r.status_code == 201 and r.json()["ssh_via"] == "root@10.0.0.1"
+    for bad in ({"ssh_target": "-oProxyCommand=x"}, {"ssh_target": "root@x", "ssh_via": "-J x"}):
+        assert (await client.post("/api/machines", json={"id": "gpu-4", "name": "x", **bad})).status_code == 422
 
 
 async def test_session_flow(client: httpx.AsyncClient, manager: SessionManager) -> None:

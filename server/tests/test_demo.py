@@ -71,3 +71,17 @@ def test_relays_declared_at_startup(store: Store) -> None:
     assert not _declare_relay(store, "main=root@10.0.0.9")  # le nœud de contact n'est pas un relais
     assert not _declare_relay(store, "sans-cible")
     assert not _declare_relay(store, "Pas Bon=root@x")
+
+
+def test_relay_reached_through_a_jump_host(store: Store) -> None:
+    from claude_remote.cli import _declare_relay
+
+    assert _declare_relay(store, "gpu-1=root@10.0.0.61,via=root@10.0.0.1")
+    m = store.get_machine("gpu-1")
+    assert m is not None and (m.ssh_target, m.ssh_via) == ("root@10.0.0.61", "root@10.0.0.1")
+    assert _declare_relay(store, "gpu-1=root@10.0.0.61")  # sans rebond : le rebond est retiré
+    assert store.get_machine("gpu-1").ssh_via is None  # type: ignore[union-attr]
+    assert not _declare_relay(store, "gpu-1=root@10.0.0.61,via=")
+    assert not _declare_relay(store, "gpu-1=root@10.0.0.61,par=root@x")
+    assert not _declare_relay(store, "gpu-1=-oProxyCommand=x")  # une cible ne passe jamais pour une option
+    assert not _declare_relay(store, "gpu-1=root@x,via=-oProxyCommand=x")

@@ -22,7 +22,9 @@ Pour ajouter un relais :
    connexion SSH) et Claude Code, puis s'y connecter une fois (`claude` puis `/login`).
 2. Sur le nœud de contact : une clé SSH qui ouvre le relais sans mot de passe (`BatchMode=yes`).
 3. Déclarer le relais : `claude-remote serve --relay worker-1=root@10.0.0.2` (répétable), ou
-   `POST /api/machines`.
+   `POST /api/machines`. Un nœud joint en rebond par une autre machine (`ssh -J`) :
+   `--relay gpu-1=root@10.0.0.61,via=root@10.0.0.1`, ou `ssh_via` dans l'API. Une autre clé que celle par
+   défaut : `--ssh "ssh -i ~/.ssh/ma_cle"`.
 
 Si le canal tombe, le tour en cours s'arrête en erreur ; le message suivant rouvre le canal et reprend
 la même session Claude. En démo (`--fake`), un relais `worker-1` est simulé sur place.

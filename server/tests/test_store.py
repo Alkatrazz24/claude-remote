@@ -58,3 +58,19 @@ def test_file_database_survives_reopen(tmp_path) -> None:  # type: ignore[no-unt
     s.add_machine(Machine(id="main", name="main", role=MachineRole.CONTACT))
     s.close()
     assert Store(path).get_machine("main") is not None
+
+
+def test_old_database_gets_the_jump_host_column(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    import sqlite3
+
+    path = tmp_path / "ancienne.db"
+    db = sqlite3.connect(path)
+    db.execute(
+        "CREATE TABLE machines (id TEXT PRIMARY KEY, name TEXT NOT NULL, role TEXT NOT NULL, ssh_target TEXT, "
+        "claude_code_version TEXT, last_seen TEXT)"
+    )
+    db.execute("INSERT INTO machines (id, name, role, ssh_target) VALUES ('w', 'w', 'relay', 'root@x')")
+    db.commit()
+    db.close()
+    m = Store(path).get_machine("w")
+    assert m is not None and m.ssh_target == "root@x" and m.ssh_via is None
