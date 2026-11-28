@@ -286,7 +286,7 @@ class ClaudeRunner:
         agents: dict[str, AgentDefinition] | None = None
         plugins = [plugin] if plugin is not None else []
         if reglages.atelier:
-            plugins += plugins_installes(claude, req.session.cwd)
+            plugins += plugins_installes(claude, os.path.expanduser(req.session.cwd))
             doc = documentation_atelier(claude / "CLAUDE.md")
             if doc:
                 ajouts.append(f"Documentation de cette machine (~/.claude/CLAUDE.md) :\n{doc}")
@@ -301,7 +301,7 @@ class ClaudeRunner:
             plugins=[{"type": "local", "path": str(p)} for p in plugins],
             skills="all" if plugins else None,
             effort=reglages.effort,  # type: ignore[arg-type]
-            cwd=req.session.cwd,
+            cwd=os.path.expanduser(req.session.cwd),  # « ~ » vaut le dossier personnel, sous Windows aussi
             permission_mode=mode,  # type: ignore[arg-type]
             resume=req.resume,
             fork_session=req.fork,

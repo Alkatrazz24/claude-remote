@@ -126,6 +126,14 @@ def test_ecriture_selon_le_mode() -> None:
     assert system.decision == "ask" and "système" in system.reason
 
 
+def test_dossier_de_travail_tilde(monkeypatch: pytest.MonkeyPatch) -> None:
+    """« ~ », le dossier de travail par défaut, vaut le dossier personnel de la machine, sans élargir le mode."""
+    monkeypatch.setenv("HOME", "/home/me")
+    assert classify("Write", {"file_path": "/home/me/a.txt"}, "acceptEdits", "~").decision == "allow"
+    assert classify("Write", {"file_path": "/home/autre/a.txt"}, "acceptEdits", "~").decision == "ask"
+    assert classify("Write", {"file_path": "/home/me/a.txt"}, "default", "~").decision == "ask"
+
+
 def test_outil_inconnu_demande() -> None:
     assert classify("WebFetch", {"url": "https://example.org"}).decision == "ask"
     assert classify("mcp__autre__outil", {}).decision == "ask"

@@ -15,6 +15,7 @@ sans redirection vers un fichier ni sous-commande. Tout le reste demande un acco
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass
@@ -250,7 +251,7 @@ def _subcommand(args: list[str], allowed: frozenset[str]) -> str | None:
 def _inside(path: str, cwd: str) -> bool:
     if not path.startswith("/"):
         return ".." not in path.split("/")
-    base = cwd.rstrip("/") + "/"
+    base = os.path.expanduser(cwd).rstrip("/") + "/"  # « ~ » : le dossier personnel de cette machine
     return path.startswith(base) and "/../" not in path
 
 
