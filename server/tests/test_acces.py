@@ -356,6 +356,8 @@ async def test_installation_par_le_navigateur(
 
     def fausse(conteneur: bool = False, dossier: str | None = None) -> str:
         vues.append((conteneur, dossier))
+        if dossier == "/lent":
+            return "sleep 5"
         return 'echo installation dans $HOME; echo erreur >&2; test -z "$ECHEC"' if dossier != "/echec" else "exit 3"
 
     monkeypatch.setattr(app_module, "commande_installation", fausse)
@@ -374,7 +376,14 @@ async def test_installation_par_le_navigateur(
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert ws.close_code == 4500 and ws.close_reason == "l'installation a échoué (code 3)"
-        assert vues == [(False, "/srv/cr"), (False, "/echec")]
+        # Une installation bloquée est arrêtée au bout du délai, et dite en échec.
+        monkeypatch.setattr(app_module, "DUREE_INSTALLATION", 0.5)
+        async with ws_connect(f"{base}/s01?dossier=/lent") as ws:
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 4500 and "trop longue" in (ws.close_reason or "")
+        assert vues == [(False, "/srv/cr"), (False, "/echec"), (False, "/lent")]
         async with ws_connect(f"{base}/poste") as ws:
             with pytest.raises(ConnectionClosed):
                 await asyncio.wait_for(ws.recv(), 5)
