@@ -45,6 +45,13 @@ PRINCIPAL_BRIEF = (
     "sur une machine passera par une sous-session que je validerai."
 )
 
+APP_BRIEF = (
+    "Présente-toi en deux phrases : la session Claude Remote, qui ne s'occupe que de claude-remote. "
+    "Puis dis-moi la version installée (git log -1 --oneline) et si graphify et ponytail sont disponibles."
+)
+# Le dépôt de claude-remote : le dossier de travail de la session « Claude Remote » (son CLAUDE.md, ses skills).
+DEPOT = Path(__file__).resolve().parents[3]
+
 
 class SessionError(Exception):
     """Demande refusée. `code` donne le statut HTTP à renvoyer."""
@@ -136,10 +143,10 @@ class SessionManager:
             return await self.fork(parent.id, ForkCreate(prompt=data.prompt, title=data.title))
         if data.kind is SessionKind.SUB and parent is None:
             raise SessionError(400, "une sous-session a besoin d'une session parente")
-        if data.kind in (SessionKind.PRINCIPAL, SessionKind.INDEPENDENT) and parent is not None:
+        if data.kind in (SessionKind.PRINCIPAL, SessionKind.INDEPENDENT, SessionKind.APP) and parent is not None:
             raise SessionError(400, f"une session « {data.kind.value} » n'a pas de parent")
-        if data.kind is SessionKind.PRINCIPAL and self._open_principal() is not None:
-            raise SessionError(409, "une session principale est déjà ouverte")
+        if data.kind in (SessionKind.PRINCIPAL, SessionKind.APP) and self._ouverte(data.kind) is not None:
+            raise SessionError(409, f"une session « {data.kind.value} » est déjà ouverte")
         runs_on = self._runs_on(machine, data.on_node)
 
         session = self.store.add_session(
@@ -164,7 +171,7 @@ class SessionManager:
     async def principal(self, data: PrincipalCreate) -> tuple[Session, bool]:
         """Met en place la session principale sur le nœud de contact, ou renvoie celle déjà ouverte.
         Renvoie (session, créée)."""
-        ouverte = self._open_principal()
+        ouverte = self._ouverte(SessionKind.PRINCIPAL)
         if ouverte is not None:
             return ouverte, False
         contact = next((m for m in self.store.list_machines() if m.role is MachineRole.CONTACT), None)
@@ -178,6 +185,26 @@ class SessionManager:
                 title="Session principale",
                 cwd=data.cwd or str(Path.home()),  # le nœud de contact, c'est cette machine (Windows compris)
                 reglages=data.reglages,
+            )
+        )
+        return cree, True
+
+    async def app(self) -> tuple[Session, bool]:
+        """La session « Claude Remote » : sur le nœud de contact, dans le dépôt de claude-remote, avec ses skills et
+        son CLAUDE.md. Renvoie celle déjà ouverte, sinon la crée. Renvoie (session, créée)."""
+        ouverte = self._ouverte(SessionKind.APP)
+        if ouverte is not None:
+            return ouverte, False
+        contact = next((m for m in self.store.list_machines() if m.role is MachineRole.CONTACT), None)
+        if contact is None:
+            raise SessionError(409, "pas de nœud de contact : la session Claude Remote n'a pas où tourner")
+        cree = await self.create(
+            SessionCreate(
+                kind=SessionKind.APP,
+                machine_id=contact.id,
+                prompt=APP_BRIEF,
+                title="Claude Remote",
+                cwd=str(DEPOT if (DEPOT / "CLAUDE.md").is_file() else Path.home()),
             )
         )
         return cree, True
@@ -374,9 +401,10 @@ class SessionManager:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
 
     # --- interne --------------------------------------------------------------------
-    def _open_principal(self) -> Session | None:
+    def _ouverte(self, kind: SessionKind) -> Session | None:
+        """La session principale (ou Claude Remote) encore ouverte, s'il y en a une."""
         for s in self.store.list_sessions():
-            if s.kind is SessionKind.PRINCIPAL and (s.status in ACTIVE_STATUSES or s.status is SessionStatus.PAUSED):
+            if s.kind is kind and (s.status in ACTIVE_STATUSES or s.status is SessionStatus.PAUSED):
                 return s
         return None
 

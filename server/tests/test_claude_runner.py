@@ -380,3 +380,33 @@ def test_skills_copiees_quand_le_lien_est_refuse(tmp_path, monkeypatch) -> None:
         assert not (racine / "skills").is_symlink()
     assert not racine.exists()
     assert (skills / "disque" / "SKILL.md").is_file()  # l'original n'est pas touché
+
+
+async def test_session_claude_remote_charge_le_depot(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """La session « Claude Remote » lit le CLAUDE.md et les skills du dépôt (son dossier de travail)."""
+    from pathlib import Path
+
+    from claude_remote.models import Reglages
+
+    depot = Path(tmp_path) / "depot"
+    (depot / ".claude" / "skills" / "graphify").mkdir(parents=True)
+    (depot / ".claude" / "skills" / "graphify" / "SKILL.md").write_text("---\nname: graphify\n---\ngraphe")
+    (depot / "CLAUDE.md").write_text("# claude-remote\nRègles du dépôt.\n")
+    vus: list[str] = []
+    sdk = FakeSDK(result())
+
+    async def query_fn(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        for p in options.plugins:
+            racine = Path(p["path"])
+            vus.append(json.loads((racine / ".claude-plugin" / "plugin.json").read_text())["name"])
+            if vus[-1] == "depot":
+                assert (racine / "skills" / "graphify" / "SKILL.md").read_text().endswith("graphe")
+        async for m in sdk(prompt=prompt, options=options):
+            yield m
+
+    s = session().model_copy(update={"kind": SessionKind.APP, "cwd": str(depot), "reglages": Reglages(atelier=False)})
+    await ClaudeRunner(query_fn=query_fn, maison=Path(tmp_path)).run_turn(TurnRequest(s, "x", None, False), Recorder())
+    assert vus == ["depot"]
+    o = sdk.options
+    assert o is not None and isinstance(o.system_prompt, dict)
+    assert "session « Claude Remote »" in o.system_prompt["append"] and "Règles du dépôt." in o.system_prompt["append"]

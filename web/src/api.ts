@@ -102,6 +102,8 @@ export const api = {
   // Session principale sur le nœud de contact, mise en place d'un coup (ou celle déjà ouverte).
   principal: (data: { prompt?: string; cwd?: string; reglages?: Partial<Reglages> } = {}) =>
     call<Session>("POST", "/api/principal", data),
+  // Session « Claude Remote » : ne gère que l'app, dans son dépôt (ou celle déjà ouverte).
+  app: () => call<Session>("POST", "/api/app"),
   send: (id: string, text: string) => call<Session>("POST", `/api/sessions/${id}/messages`, { text }),
   approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>

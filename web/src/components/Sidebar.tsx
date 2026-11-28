@@ -71,6 +71,10 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
       <div>
         <div className="sec-t">Vues</div>
         <nav className="nav" aria-label="Vues">
+          <a href="#/claude-remote" {...current("claude-remote")}>
+            <span className="t">Claude Remote</span>
+            <small>l'app</small>
+          </a>
           <a href="#/arbre" {...current("arbre")}>
             <span className="t">Arbre des sessions</span>
           </a>

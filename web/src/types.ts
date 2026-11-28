@@ -2,7 +2,7 @@
 
 export type MachineRole = "contact" | "relay";
 export type MachineKind = "serveur" | "noeud";
-export type SessionKind = "principal" | "sub" | "fork" | "independent";
+export type SessionKind = "principal" | "sub" | "fork" | "independent" | "app";
 export type SessionStatus = "running" | "waiting_approval" | "waiting_input" | "paused" | "done" | "error";
 export type EventType =
   | "user_message"

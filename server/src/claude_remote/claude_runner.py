@@ -105,6 +105,13 @@ ROLE_PROMPT = {
         "Pour confier une tâche à une machine, utilise l'outil start_subsession : l'utilisateur doit accepter "
         "chaque lancement. list_sessions donne les machines et les sessions en cours."
     ),
+    SessionKind.APP: (
+        "Tu es la session « Claude Remote » : tu ne t'occupes que de claude-remote lui-même (son dépôt, son "
+        "installation, ses réglages, ses mises à jour, les machines et clés qu'il connaît) et tu réponds aux "
+        "questions de la personne sur l'app. Tu ne travailles pas sur les machines des clusters : pour ça, propose "
+        "d'ouvrir une session sur la machine. Ton dossier de travail est le dépôt de claude-remote : suis son "
+        "CLAUDE.md (graphify query avant de lire le code, relecture ponytail avant une PR)."
+    ),
     SessionKind.SUB: (
         "Tu es une sous-session de claude-remote lancée par l'orchestrateur. Quand tu as fini, appelle une "
         "seule fois return_result avec un résumé court."
@@ -204,7 +211,7 @@ def plugins_installes(claude: Path, cwd: str) -> list[Path]:
 
 
 @contextlib.contextmanager
-def plugin_skills(dossier: Path) -> Iterator[Path | None]:
+def plugin_skills(dossier: Path, nom: str = "atelier") -> Iterator[Path | None]:
     """Les skills de `~/.claude/skills`, présentées à Claude Code comme un plugin local « atelier » (le temps du
     tour) : on garde `setting_sources=[]`, donc aucun réglage, hook ni règle du disque n'est chargé."""
     try:
@@ -217,7 +224,7 @@ def plugin_skills(dossier: Path) -> Iterator[Path | None]:
     racine = Path(tempfile.mkdtemp(prefix="claude-remote-atelier-"))
     try:
         (racine / ".claude-plugin").mkdir()
-        manifeste = {"name": "atelier", "description": "Skills de cette machine (~/.claude/skills)."}
+        manifeste = {"name": nom, "description": f"Skills de {dossier}."}
         (racine / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifeste))
         try:
             (racine / "skills").symlink_to(dossier.resolve(), target_is_directory=True)
@@ -276,7 +283,7 @@ class ClaudeRunner:
         return {TOOL_SERVER: create_sdk_mcp_server(TOOL_SERVER, tools=tools)} if tools else {}
 
     def options(
-        self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any, plugin: Path | None = None
+        self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any, *plugin: Path | None
     ) -> ClaudeAgentOptions:
         mode = req.session.permission_mode
         if mode == "acceptEdits":
@@ -287,13 +294,17 @@ class ClaudeRunner:
         claude = (self._maison or Path.home()) / ".claude"
         ajouts = [ROLE_PROMPT.get(req.session.kind)]
         agents: dict[str, AgentDefinition] | None = None
-        plugins = [plugin] if plugin is not None else []
+        plugins = [p for p in plugin if p is not None]
         if reglages.atelier:
             plugins += plugins_installes(claude, os.path.expanduser(req.session.cwd))
             doc = documentation_atelier(claude / "CLAUDE.md")
             if doc:
                 ajouts.append(f"Documentation de cette machine (~/.claude/CLAUDE.md) :\n{doc}")
             agents = agents_atelier(claude / "agents") or None
+        if req.session.kind is SessionKind.APP:  # le dépôt de claude-remote : son CLAUDE.md fait foi
+            doc = documentation_atelier(Path(os.path.expanduser(req.session.cwd)) / "CLAUDE.md")
+            if doc:
+                ajouts.append(f"CLAUDE.md du dépôt de claude-remote :\n{doc}")
         if reglages.consignes:
             ajouts.append(f"Consignes de la personne pour cette session :\n{reglages.consignes}")
         append = "\n\n".join(a for a in ajouts if a)
@@ -363,8 +374,14 @@ class ClaudeRunner:
 
         sdk_id: str | None = None
         skills = (self._maison or Path.home()) / ".claude" / "skills"
-        with plugin_skills(skills) if req.session.reglages.atelier else contextlib.nullcontext() as plugin:
-            options = self.options(req, can_use_tool, pre_tool_use, plugin)
+        with contextlib.ExitStack() as pile:
+            plugins = []
+            if req.session.reglages.atelier:
+                plugins.append(pile.enter_context(plugin_skills(skills)))
+            if req.session.kind is SessionKind.APP:  # graphify et les autres skills du dépôt
+                depot = Path(os.path.expanduser(req.session.cwd)) / ".claude" / "skills"
+                plugins.append(pile.enter_context(plugin_skills(depot, "depot")))
+            options = self.options(req, can_use_tool, pre_tool_use, *plugins)
             sdk_id = await self._jouer(req, options, emit)
         if sdk_id is None:
             raise RunnerError("Claude Code s'est arrêté sans renvoyer de session (est-il connecté ? lance `claude`)")

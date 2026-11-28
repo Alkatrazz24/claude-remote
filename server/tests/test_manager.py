@@ -43,6 +43,17 @@ async def test_only_one_open_principal(manager: SessionManager) -> None:
     await manager.create(principal())  # la précédente est close : on peut en rouvrir une
 
 
+async def test_session_claude_remote(manager: SessionManager) -> None:
+    from claude_remote.manager import DEPOT
+
+    s, cree = await manager.app()
+    assert cree and s.kind is SessionKind.APP and s.title == "Claude Remote" and s.machine_id == "main"
+    assert s.cwd == str(DEPOT) and (DEPOT / "CLAUDE.md").is_file()  # le dépôt de claude-remote
+    assert (await manager.app()) == (manager.get(s.id), False)  # déjà ouverte : la même
+    principale = await manager.create(principal())  # elle ne prend pas la place de la session principale
+    assert principale.kind is SessionKind.PRINCIPAL
+
+
 @pytest.mark.parametrize(
     ("kind", "with_parent", "code"),
     [
@@ -50,6 +61,7 @@ async def test_only_one_open_principal(manager: SessionManager) -> None:
         (SessionKind.FORK, False, 400),
         (SessionKind.INDEPENDENT, True, 400),
         (SessionKind.PRINCIPAL, True, 400),
+        (SessionKind.APP, True, 400),
     ],
 )
 async def test_parent_rules(manager: SessionManager, kind: SessionKind, with_parent: bool, code: int) -> None:

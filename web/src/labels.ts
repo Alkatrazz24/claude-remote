@@ -5,9 +5,10 @@ export const KIND: Record<SessionKind, string> = {
   sub: "sous-session",
   fork: "fork",
   independent: "session indépendante",
+  app: "session Claude Remote",
 };
 
-export const KIND_SHORT: Record<SessionKind, string> = { principal: "", sub: "sous", fork: "fork", independent: "indép." };
+export const KIND_SHORT: Record<SessionKind, string> = { principal: "", sub: "sous", fork: "fork", independent: "indép.", app: "app" };
 
 export const STATUS: Record<SessionStatus, { label: string; cls: string }> = {
   running: { label: "en cours", cls: "s-run" },

@@ -26,6 +26,7 @@ class SessionKind(StrEnum):
     SUB = "sub"  # sous-session : contexte neuf, rattachée à une session parente
     FORK = "fork"  # fork : historique copié depuis la session parente
     INDEPENDENT = "independent"  # hors de l'arbre
+    APP = "app"  # la session « Claude Remote » : ne s'occupe que de claude-remote lui-même, une seule ouverte
 
 
 class SessionStatus(StrEnum):
