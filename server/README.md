@@ -2,14 +2,30 @@
 
 Lance et suit des sessions Claude Code sur les machines du cluster, avec ton propre abonnement Claude.
 
-**État : jalon 5.** API, base SQLite, arbre des sessions (principale, sous-sessions, forks,
+**État : jalon 6.** API, base SQLite, arbre des sessions (principale, sous-sessions, forks,
 indépendantes), flux en direct par WebSocket, un **faux Claude** pour les tests, l'**exécuteur réel**
 qui pilote Claude Code avec le Claude Agent SDK, et l'**interface web** (`../web`), servie par ce même
 serveur une fois construite. L'orchestrateur propose des sous-sessions (jalon 4) et chaque outil passe
 par un **garde-fou** avec demandes d'accord (jalon 5).
 
-Les **relais** arrivent au jalon 6 : d'ici là, une session sur un relais s'arrête avec une
-erreur claire au lieu de tourner sur le nœud de contact. En démo (`--fake`), un relais `worker-1` est simulé.
+## Relais
+
+Une machine **relais** fait tourner Claude Code, pilotée depuis le nœud de contact par SSH : le serveur
+lance `ssh -T <cible> claude-remote relay` au premier tour et garde ce canal ouvert. Aucun port n'est
+ouvert sur le relais ; les messages passent en JSON, une ligne par message, sur l'entrée et la sortie
+de cette commande (voir `src/claude_remote/relay.py`). Le garde-fou tourne sur le relais ; ses demandes
+d'accord s'affichent dans l'interface comme les autres.
+
+Pour ajouter un relais :
+
+1. Sur le relais : installer claude-remote (la commande `claude-remote` doit être dans le `PATH` de la
+   connexion SSH) et Claude Code, puis s'y connecter une fois (`claude` puis `/login`).
+2. Sur le nœud de contact : une clé SSH qui ouvre le relais sans mot de passe (`BatchMode=yes`).
+3. Déclarer le relais : `claude-remote serve --relay worker-1=root@10.0.0.2` (répétable), ou
+   `POST /api/machines`.
+
+Si le canal tombe, le tour en cours s'arrête en erreur ; le message suivant rouvre le canal et reprend
+la même session Claude. En démo (`--fake`), un relais `worker-1` est simulé sur place.
 
 ## Garde-fou et demandes d'accord
 

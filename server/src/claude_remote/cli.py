@@ -1,4 +1,4 @@
-"""Points d'entrée : `claude-remote serve` et `claude-remote smoke`."""
+"""Points d'entrée : `claude-remote serve`, `claude-remote relay` et `claude-remote smoke`."""
 
 from __future__ import annotations
 
@@ -6,8 +6,8 @@ import argparse
 import asyncio
 import os
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
 from .manager import SessionManager
 from .models import (
@@ -15,11 +15,13 @@ from .models import (
     EventType,
     ForkCreate,
     Machine,
+    MachineCreate,
     MachineRole,
     SessionCreate,
     SessionKind,
     SessionStatus,
 )
+from .relay import RelayRunner, serve_stdio, ssh_connect
 from .runner import Emit, Runner, RunnerError, TurnRequest, demo_runner
 from .store import Store
 
@@ -35,17 +37,49 @@ def _runner(fake: bool) -> Runner:
     return ClaudeRunner()
 
 
-class RelayNotReady:
-    """Les relais arrivent au jalon 6. D'ici là, une session sur un relais échoue
-    clairement au lieu de tourner, par erreur, sur le nœud de contact."""
+class NoSSH:
+    """Un relais sans accès SSH déclaré : la session échoue clairement au lieu de tourner,
+    par erreur, sur le nœud de contact."""
 
     async def run_turn(self, req: TurnRequest, emit: Emit) -> str:
-        raise RunnerError(f"la machine {req.session.machine_id} est un relais : pas encore disponible (jalon 6)")
+        raise RunnerError(f"la machine {req.session.machine_id} est un relais sans accès SSH (ssh_target vide)")
 
 
-def _runner_for(fake: bool) -> Any:
-    local, relay = _runner(fake), RelayNotReady()
-    return lambda machine: local if fake or machine.role is MachineRole.CONTACT else relay
+def _runner_for(fake: bool, relay_command: str = "claude-remote relay") -> Callable[[Machine], Runner]:
+    """Nœud de contact : l'exécuteur local. Relais : un canal SSH par machine, ouvert au premier tour.
+    En démo, tout tourne sur le faux Claude local."""
+    local = _runner(fake)
+    relays: dict[tuple[str, str], RelayRunner] = {}
+
+    def pick(machine: Machine) -> Runner:
+        if fake or machine.role is MachineRole.CONTACT:
+            return local
+        if not machine.ssh_target:
+            return NoSSH()
+        key = (machine.id, machine.ssh_target)
+        if key not in relays:
+            relays[key] = RelayRunner(ssh_connect(machine.ssh_target, relay_command), machine.id)
+        return relays[key]
+
+    return pick
+
+
+def _declare_relay(store: Store, spec: str) -> bool:
+    """`--relay id=cible` : ajoute le relais, ou met à jour sa cible SSH s'il existe déjà."""
+    machine_id, _, target = spec.partition("=")
+    machine_id, target = machine_id.strip(), target.strip()
+    try:
+        MachineCreate(id=machine_id, name=machine_id, ssh_target=target)
+    except ValueError:
+        return False
+    if not target:
+        return False
+    existing = store.get_machine(machine_id)
+    if existing is None:
+        store.add_machine(Machine(id=machine_id, name=machine_id, role=MachineRole.RELAY, ssh_target=target))
+    elif existing.role is MachineRole.RELAY and existing.ssh_target != target:
+        store.set_ssh_target(machine_id, target)
+    return existing is None or existing.role is MachineRole.RELAY
 
 
 def _refuse_api_key() -> bool:
@@ -75,12 +109,33 @@ def main(argv: list[str] | None = None) -> int:
         "--web", default=os.environ.get("CLAUDE_REMOTE_WEB", str(DEFAULT_WEB)), help="dossier de l'interface construite"
     )
 
+    serve.add_argument(
+        "--relay",
+        action="append",
+        default=[],
+        metavar="ID=CIBLE_SSH",
+        help="déclarer un relais au démarrage, ex. worker-1=root@10.0.0.2 (répétable)",
+    )
+    serve.add_argument(
+        "--relay-command",
+        default=os.environ.get("CLAUDE_REMOTE_RELAY_COMMAND", "claude-remote relay"),
+        help="commande lancée par SSH sur les relais",
+    )
+
+    relay = sub.add_parser("relay", help="mode relais : lancé par le nœud de contact via SSH, parle sur stdin/stdout")
+    relay.add_argument("--fake", action="store_true", help="faux Claude (tests) : rien n'est envoyé à Anthropic")
+
     smoke = sub.add_parser("smoke", help="essai réel avec Claude Code sur cette machine (lecture seule)")
     smoke.add_argument("--cwd", default=os.getcwd(), help="dossier de travail de l'essai")
 
     args = parser.parse_args(argv)
     if args.cmd == "serve":
         return _serve(args)
+    if args.cmd == "relay":
+        if not args.fake and _refuse_api_key():
+            return 2
+        asyncio.run(serve_stdio(_runner(args.fake)))
+        return 0
     return asyncio.run(_smoke(args.cwd))
 
 
@@ -98,9 +153,13 @@ def _serve(args: argparse.Namespace) -> int:
     store = Store(args.db)
     if store.get_machine(args.contact) is None:
         store.add_machine(Machine(id=args.contact, name=args.contact, role=MachineRole.CONTACT))
+    for spec in args.relay:
+        if not _declare_relay(store, spec):
+            print(f"--relay {spec!r} : attendu ID=CIBLE_SSH, ex. worker-1=root@10.0.0.2", file=sys.stderr)
+            return 2
     if args.fake and store.get_machine("worker-1") is None:  # démo : un relais pour voir deux machines
         store.add_machine(Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@worker-1"))
-    manager = SessionManager(store, _runner_for(args.fake))
+    manager = SessionManager(store, _runner_for(args.fake, args.relay_command))
     manager.recover()
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")

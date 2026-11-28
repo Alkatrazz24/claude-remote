@@ -103,6 +103,10 @@ class Store:
             )
         return m
 
+    def set_ssh_target(self, machine_id: str, ssh_target: str | None) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE machines SET ssh_target = ? WHERE id = ?", (ssh_target, machine_id))
+
     def get_machine(self, machine_id: str) -> Machine | None:
         row = self._db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
         return _machine(row) if row else None

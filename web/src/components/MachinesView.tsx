@@ -54,9 +54,9 @@ export function MachinesView({ machines, sessions }: { machines: Machine[]; sess
           </table>
         </div>
         <p className="note">
-          Les relais seront pilotés depuis le nœud de contact par SSH au jalon 6. D'ici là, une session
-          sur un relais s'arrête avec une erreur claire. Les machines sans shell restent pilotées depuis le
-          nœud de contact.
+          Les relais sont pilotés depuis le nœud de contact par SSH : aucun port n'est ouvert sur eux. Si
+          le canal tombe, le tour s'arrête et le message suivant le rouvre. Les machines sans shell restent
+          pilotées depuis le nœud de contact.
         </p>
         <div className="later">
           <b>Plus tard, pas dans cette version :</b> ajouter une machine depuis l'interface, tableau de bord, carte du
