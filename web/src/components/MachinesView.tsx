@@ -201,9 +201,19 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                             Terminal
                           </a>
                           {!m.claude_code_version && (
-                            <a className="btn small" href={`#/terminal/${m.id}/installer`} aria-label={`Installer claude-remote sur ${m.name}`}>
-                              Installer
-                            </a>
+                            <>
+                              <a className="btn small" href={`#/terminal/${m.id}/installer`} aria-label={`Installer claude-remote sur ${m.name}`}>
+                                Installer
+                              </a>
+                              <a
+                                className="btn small"
+                                href={`#/terminal/${m.id}/installer-conteneur`}
+                                aria-label={`Installer claude-remote en conteneur sur ${m.name}`}
+                                title="Dans l'image claude-remote (Podman ou Docker) : Claude n'y voit que le conteneur"
+                              >
+                                En conteneur
+                              </a>
+                            </>
                           )}
                         </>
                       )}

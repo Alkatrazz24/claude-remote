@@ -8,7 +8,7 @@ import { SessionView } from "./components/SessionView";
 import { Sidebar } from "./components/Sidebar";
 import { TreeView } from "./components/TreeView";
 import type { Session } from "./types";
-import { INSTALL_COMMAND } from "./labels";
+import { installCommand } from "./labels";
 import { useLive } from "./useLive";
 
 // Le terminal (xterm) pèse lourd : chargé seulement quand on l'ouvre.
@@ -63,7 +63,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|session\/[\w-]+|terminal\/[\w-]+(\/installer)?)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|machines|session\/[\w-]+|terminal\/[\w-]+(\/installer(-conteneur)?)?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -94,7 +94,7 @@ export function App() {
         <TerminalView
           machineId={id}
           machine={state.machines.find((m) => m.id === id)}
-          command={then === "installer" ? INSTALL_COMMAND : undefined}
+          command={then ? installCommand(then === "installer-conteneur") : undefined}
         />
       </Suspense>
     );

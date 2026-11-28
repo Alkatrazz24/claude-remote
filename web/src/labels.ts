@@ -50,7 +50,12 @@ export function hhmm(iso: string | null | undefined): string {
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
 }
 
-/** Installe claude-remote (et Claude Code) sur la machine, en mode relais : root ou sudo. */
-export const INSTALL_COMMAND =
-  's=; [ "$(id -u)" = 0 ] || s=sudo; ' +
-  "curl -fsSL https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh | $s bash -s -- --relais\r";
+/** Installe claude-remote (et Claude Code) sur la machine, en mode relais, sur l'hôte ou dans l'image :
+ * root ou sudo. Se termine par Entrée, pour partir dès qu'elle est tapée dans le terminal. */
+export function installCommand(conteneur = false): string {
+  return (
+    's=; [ "$(id -u)" = 0 ] || s=sudo; ' +
+    "curl -fsSL https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh" +
+    ` | $s bash -s -- --relais${conteneur ? " --conteneur" : ""}\r`
+  );
+}

@@ -7,6 +7,7 @@
 #   sudo scripts/installer.sh --port 8790 --host 127.0.0.1
 #   sudo scripts/installer.sh --sans-service     # construit seulement, sans systemd
 #   sudo scripts/installer.sh --relais           # machine pilotée par SSH : la commande seule, sans interface
+#   sudo scripts/installer.sh --relais --conteneur   # la même, mais dans l'image (Podman ou Docker)
 #   sudo scripts/installer.sh --desinstaller     # retire le service (garde la base et le code)
 #
 # Ce que fait le script, et rien d'autre :
@@ -20,7 +21,8 @@ set -euo pipefail
 DEPOT_URL="https://github.com/Alkatrazz24/claude-remote.git"
 NODE_MAJEUR=22
 
-ref="main" host="127.0.0.1" port="8790" service=1 desinstaller=0 relais=0
+ref="main" host="127.0.0.1" port="8790" service=1 desinstaller=0 relais=0 conteneur=0
+IMAGE="ghcr.io/alkatrazz24/claude-remote:main"
 dossier="/opt/claude-remote" donnees="/var/lib/claude-remote" config="/etc/claude-remote"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -30,6 +32,7 @@ while [ $# -gt 0 ]; do
     --dossier) shift; dossier="${1:?--dossier attend un chemin}" ;;
     --sans-service) service=0 ;;
     --relais) relais=1 service=0 ;;
+    --conteneur) conteneur=1 ;;
     --desinstaller) desinstaller=1 ;;
     -h|--help) sed -n 2,17p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "Option inconnue : $1 (voir --help)" >&2; exit 2 ;;
@@ -80,6 +83,64 @@ paquets() {
 # Le compte qui reçoit les connexions SSH (celui qui a lancé sudo) : c'est lui qui fait tourner le relais.
 compte="${SUDO_USER:-root}"
 maison_compte="$(getent passwd "$compte" | cut -d: -f6)"
+
+# Relais en conteneur : l'image tourne en continu, et deux petites commandes de l'hôte y entrent.
+# `ssh <machine> claude-remote relay` arrive donc dans le conteneur ; Claude n'y voit que le conteneur,
+# le réseau de l'hôte et les clés SSH du compte (en lecture seule) pour joindre les autres machines.
+if [ "$conteneur" = 1 ]; then
+  [ "$relais" = 1 ] || stop "--conteneur va avec --relais."
+  etape "Moteur de conteneurs"
+  if a podman; then moteur=podman
+  elif a docker; then moteur=docker
+  else
+    info "installation de podman"
+    { a apt-get && apt-get update -qq; } || true
+    paquets podman >/dev/null 2>&1 || stop "impossible d'installer podman"
+    moteur=podman
+  fi
+  info "$moteur : $($moteur --version)"
+
+  etape "Image"
+  reessayer "$moteur" pull --quiet "$IMAGE" >/dev/null \
+    || stop "téléchargement de $IMAGE impossible (le paquet ghcr est-il public ?)"
+  info "$IMAGE"
+
+  etape "Conteneur"
+  "$moteur" rm -f claude-remote >/dev/null 2>&1 || true
+  cles=()
+  [ -d "$maison_compte/.ssh" ] && cles=(-v "$maison_compte/.ssh:/root/.ssh:ro")
+  "$moteur" run -d --name claude-remote --restart unless-stopped --network host \
+    -v claude-remote-claude:/root/.claude -v claude-remote-data:/data "${cles[@]}" \
+    "$IMAGE" sleep infinity >/dev/null || stop "le conteneur ne démarre pas"
+  info "conteneur claude-remote lancé (réseau de l'hôte ; identifiants Claude dans le volume claude-remote-claude)"
+  # Le conteneur appartient à root : un autre compte y entre par sudo (sans mot de passe pour le relais).
+  for cmd in claude-remote claude; do
+    f="/usr/local/bin/$cmd"
+    if [ -e "$f" ] && [ ! -L "$f" ] && ! grep -q "installateur de claude-remote" "$f" 2>/dev/null; then
+      avert "$f existe déjà (installé à part) : laissé tel quel ; Claude du conteneur : $moteur exec -it claude-remote $cmd"
+      continue
+    fi
+    rm -f "$f"
+    {
+      echo '#!/bin/sh'
+      echo "# Posé par l'installateur de claude-remote (--conteneur) : la commande tourne dans le conteneur."
+      echo 's=; [ "$(id -u)" = 0 ] || s="sudo -n"'
+      echo "if [ -t 0 ]; then exec \$s $moteur exec -it claude-remote $cmd \"\$@\"; fi"
+      echo "exec \$s $moteur exec -i claude-remote $cmd \"\$@\""
+    } > "/usr/local/bin/$cmd"
+    chmod 0755 "/usr/local/bin/$cmd"
+  done
+  [ "$compte" != root ] && avert "$compte entre dans le conteneur par « sudo -n $moteur » : il lui faut sudo sans mot de passe pour $moteur."
+
+  etape "Terminé (relais en conteneur)"
+  info "$(claude-remote --version) dans le conteneur"
+  if "$moteur" exec claude-remote claude auth status 2>/dev/null | grep -q '"loggedIn": *true'; then
+    info "Claude Code est connecté : la machine est prête."
+  else
+    info "Dernière étape, une seule fois : lance « claude » puis « /login » (ton abonnement)."
+  fi
+  exit 0
+fi
 
 node_ok() { a node && [ "$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge "$NODE_MAJEUR" ]; }
 

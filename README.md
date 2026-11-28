@@ -68,6 +68,9 @@ la session principale tourne sur ton poste, et chaque sous-session part sur la m
    bouton **Installer** de l'écran Machines (après « Poser la clé ») ; il lance dans le terminal de secours
    `scripts/installer.sh --relais` (la commande seule, sans interface ni service), puis tu fais `claude` et
    `/login` dans ce même terminal. À la main : `curl -fsSL …/scripts/installer.sh | sudo bash -s -- --relais`.
+   **En conteneur** fait de même avec l'image (Podman, ou Docker s'il est là ; `--relais --conteneur`) : la
+   machine n'a besoin que du moteur de conteneurs, et Claude n'y voit que le conteneur, le réseau de l'hôte et
+   les clés SSH du compte (en lecture seule). Le paquet `ghcr.io/alkatrazz24/claude-remote` doit être public.
 2. Sur ton poste : Claude Code connecté (`claude` puis `/login`), puis le serveur avec la liste des relais.
    Un nœud que ton poste ne joint pas directement passe en rebond par le serveur de son cluster (`via=`,
    l'équivalent de `ssh -J`).
