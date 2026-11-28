@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { api, installerUrl } from "../api";
-import { machineColor, machineType } from "../labels";
+import { claudeState, machineColor, machineType } from "../labels";
 import { ACTIVE, type Machine, type MachineCheck, type MachineKind, type Session } from "../types";
 import { MachineTag } from "./bits";
 
@@ -60,10 +60,46 @@ export function clusterGroups(machines: Machine[]): Groupe[] {
 
 const DOSSIER = "/opt/claude-remote";
 
+/** « Se connecter » : Claude Code est là, mais pas connecté (ou on ne sait pas, ou avec une clé d'API). */
+export function aConnecter(m: Machine, r?: MachineCheck): boolean {
+  if (r?.ok) return !!r.claude_code && (r.claude_connecte !== true || r.claude_methode === "clé d'API");
+  return !!m.claude_code_version && m.claude_connecte !== true;
+}
+
+/** « Installer Claude Code » : le test dit qu'il manque, sur le nœud de contact ou là où claude-remote est déjà
+ * installé (ailleurs, « Installer » pose claude-remote d'abord). */
+export function aInstallerClaude(m: Machine, r?: MachineCheck): boolean {
+  return !!r?.ok && !r.claude_code && (m.role === "contact" || !!r.claude_remote);
+}
+
 function describe(r: MachineCheck): Note {
   if (!r.ok) return { ok: false, text: r.erreur ?? "injoignable" };
-  const parts = ["joignable", r.claude_remote ?? "claude-remote absent", r.claude_code ? `Claude Code ${r.claude_code}` : "Claude Code absent"];
-  return { ok: true, text: parts.join(" · ") };
+  const claude = claudeState(r);
+  const parts = ["joignable", r.claude_remote ?? "claude-remote absent", claude.text];
+  return { ok: claude.ok, text: parts.join(" · ") };
+}
+
+/** La pastille de la colonne Claude Code : installé, connecté ou non, d'après le dernier test. */
+function ClaudeCell({ m, check }: { m: Machine; check?: MachineCheck }) {
+  const version = check?.ok ? check.claude_code : m.claude_code_version;
+  const connecte = check?.ok ? check.claude_connecte : m.claude_connecte;
+  if (!version) return <span className="note">{check?.ok ? "absent" : "—"}</span>;
+  const etat =
+    connecte === true && check?.claude_methode === "clé d'API"
+      ? { cls: "err", text: "clé d'API" }
+      : connecte === true
+        ? { cls: "ok", text: "connecté" }
+        : connecte === false
+          ? { cls: "err", text: "pas connecté" }
+          : { cls: "", text: "connexion ?" };
+  return (
+    <>
+      <span className="mono">{version}</span>{" "}
+      <span className={`mnote ${etat.cls}`} aria-label={`Claude Code ${etat.text}`}>
+        {etat.text}
+      </span>
+    </>
+  );
 }
 
 export function MachinesView({ machines, sessions, onChanged }: Props) {
@@ -81,10 +117,25 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
   const [conteneur, setConteneur] = useState(false);
   const [dossier, setDossier] = useState(DOSSIER);
   const [logs, setLogs] = useState<Record<string, string>>({});
+  const [checks, setChecks] = useState<Record<string, MachineCheck>>({});
 
   const serveurs = machines.filter((m) => m.kind === "serveur");
   const note = (id: string, n: Note) => setNotes((x) => ({ ...x, [id]: n }));
   const reload = async () => onChanged(await api.machines());
+
+  /** Teste la machine (SSH, ou en local pour le nœud de contact) et retient le résultat pour ses boutons. */
+  async function tester(id: string): Promise<MachineCheck> {
+    const r = await api.testMachine(id);
+    setChecks((c) => ({ ...c, [id]: r }));
+    return r;
+  }
+  const testerUne = (id: string) =>
+    run(id, async () => {
+      const r = await tester(id);
+      await reload();
+      return describe(r);
+    });
+  const toutVerifier = () => Promise.all(machines.map((m) => testerUne(m.id)));
 
   async function run(id: string, action: () => Promise<Note>) {
     setBusy((b) => ({ ...b, [id]: true }));
@@ -121,7 +172,7 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
     await run(id, async () => {
       await api.installKey(id, pw);
       setKeyFor(null);
-      const r = await api.testMachine(id); // la clé posée, on vérifie aussitôt
+      const r = await tester(id); // la clé posée, on vérifie aussitôt
       await reload();
       return r.ok ? { ok: true, text: `clé posée · ${describe(r).text}` } : { ok: false, text: `clé posée, mais ${describe(r).text}` };
     });
@@ -147,8 +198,7 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
           ws.onmessage = (e) => setLogs((l) => ({ ...l, [id]: ((l[id] ?? "") + String(e.data)).slice(-6000) }));
           ws.onclose = (e) => {
             if (e.code !== 1000) return resolve({ ok: false, text: e.reason || "connexion perdue pendant l'installation" });
-            api
-              .testMachine(id)
+            tester(id)
               .then(async (r) => {
                 await reload();
                 resolve(r.ok ? { ok: true, text: `installé · ${describe(r).text}` } : { ok: false, text: `installé, mais ${describe(r).text}` });
@@ -170,11 +220,16 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
       <div className="head">
         <div>
           <h1>Machines</h1>
-          <p>Tes serveurs et leurs nœuds. Pose la clé SSH une fois, puis ouvre des sessions dessus.</p>
+          <p>Tes serveurs et leurs nœuds. Pose la clé SSH une fois, connecte Claude Code, puis ouvre des sessions dessus.</p>
         </div>
-        <button className="btn primary" type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
-          {adding ? "Fermer" : "Ajouter une machine"}
-        </button>
+        <div className="acts">
+          <button className="btn" type="button" disabled={installing} onClick={() => void toutVerifier()}>
+            Tout vérifier
+          </button>
+          <button className="btn primary" type="button" onClick={() => setAdding((a) => !a)} aria-expanded={adding}>
+            {adding ? "Fermer" : "Ajouter une machine"}
+          </button>
+        </div>
       </div>
       <div className="pad">
         {adding && (
@@ -243,8 +298,7 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
             </label>
             <p className="note">
               Sans interaction : connexion en root, ou sudo sans mot de passe (sinon, bouton « Installer » de la machine, dans le
-              terminal). Ensuite, une fois par machine : <span className="mono">claude</span> puis <span className="mono">/login</span>{" "}
-              dans son terminal.
+              terminal). Ensuite, une fois par machine : « Se connecter », pour Claude Code avec ton abonnement.
             </p>
             <div className="acts">
               <button className="btn primary" type="submit" disabled={installing}>
@@ -314,21 +368,29 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                       {m.parent_id && <span className="note"> via {m.parent_id}</span>}
                       {!m.parent_id && m.ssh_via && <span className="note"> via {m.ssh_via}</span>}
                     </td>
-                    <td className="mono">{m.claude_code_version ?? "—"}</td>
+                    <td>
+                      <ClaudeCell m={m} check={checks[m.id]} />
+                    </td>
                     <td className="nowrap">
                       {all.length} ({active} active{active > 1 ? "s" : ""})
                     </td>
                     <td>
                       <div className="acts">
+                      <button className="btn small" type="button" disabled={busy[m.id]} onClick={() => void testerUne(m.id)} aria-label={`Tester ${m.name}`}>
+                        {busy[m.id] ? "…" : "Tester"}
+                      </button>
+                      {aConnecter(m, checks[m.id]) && (
+                        <a className="btn small primary" href={`#/terminal/${m.id}/connexion`} aria-label={`Connecter Claude Code sur ${m.name}`}>
+                          Se connecter
+                        </a>
+                      )}
+                      {aInstallerClaude(m, checks[m.id]) && (
+                        <a className="btn small" href={`#/terminal/${m.id}/installer-claude`} aria-label={`Installer Claude Code sur ${m.name}`}>
+                          Installer Claude Code
+                        </a>
+                      )}
                       {relay && (
                         <>
-                          <button className="btn small" type="button" disabled={busy[m.id]} onClick={() => void run(m.id, async () => {
-                            const r = await api.testMachine(m.id);
-                            await reload();
-                            return describe(r);
-                          })}>
-                            {busy[m.id] ? "…" : "Tester"}
-                          </button>
                           <button className="btn small" type="button" onClick={() => setKeyFor(keyFor === m.id ? null : m.id)}>
                             Poser la clé
                           </button>

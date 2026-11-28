@@ -2,7 +2,7 @@ import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "../api";
 import type { Machine } from "../types";
-import { MachinesView, clusterGroups, machineOrder } from "./MachinesView";
+import { MachinesView, aConnecter, aInstallerClaude, clusterGroups, machineOrder } from "./MachinesView";
 
 const poste: Machine = { id: "poste", name: "poste", role: "contact", ssh_target: null, claude_code_version: "2.1.400" };
 const s01: Machine = { id: "s01", name: "s01", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: null };
@@ -117,4 +117,29 @@ test("installer tout un cluster d'un coup, dans le répertoire choisi", async ()
   expect(await screen.findByText(/installé · joignable/)).toBeInTheDocument();
   expect(screen.getByText("l'installation a échoué (code 1)")).toBeInTheDocument();
   vi.unstubAllGlobals();
+});
+
+test("Claude Code : installé, connecté ou non, et les boutons pour l'installer ou s'y connecter", async () => {
+  const connecte: Machine = { ...s01, claude_code_version: "2.1.400", claude_connecte: true };
+  const perdu: Machine = { ...gpu, claude_code_version: "2.1.400", claude_connecte: false };
+  render(<MachinesView machines={[{ ...poste, claude_code_version: null }, connecte, perdu]} sessions={[]} onChanged={vi.fn()} />);
+  expect(screen.getByLabelText("Claude Code connecté")).toBeInTheDocument();
+  expect(screen.getByLabelText("Claude Code pas connecté")).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Connecter Claude Code sur gpu-1" })).toHaveAttribute("href", "#/terminal/gpu-1/connexion");
+  expect(screen.queryByRole("link", { name: "Connecter Claude Code sur s01" })).toBeNull();
+
+  // Le poste : le test, en local, dit que Claude Code manque → on propose de l'installer d'ici.
+  vi.spyOn(api, "machines").mockResolvedValue([]);
+  vi.spyOn(api, "testMachine").mockResolvedValue({ ok: true, claude_remote: "claude-remote 0.1.0", claude_code: null, erreur: null });
+  await userEvent.click(screen.getByRole("button", { name: "Tester poste" }));
+  expect(await screen.findByRole("link", { name: "Installer Claude Code sur poste" })).toHaveAttribute("href", "#/terminal/poste/installer-claude");
+  expect(screen.getByText(/Claude Code n'est pas installé/)).toBeInTheDocument();
+});
+
+test("une connexion par clé d'API est signalée : claude-remote demande l'abonnement", () => {
+  const r = { ok: true, claude_remote: "x", claude_code: "2.1.400", claude_connecte: true, claude_methode: "clé d'API", erreur: null };
+  expect(aConnecter(s01, r)).toBe(true);
+  expect(aConnecter(s01, { ...r, claude_methode: "abonnement" })).toBe(false);
+  expect(aInstallerClaude(s01, { ...r, claude_code: null, claude_remote: null })).toBe(false); // « Installer » d'abord
+  expect(aInstallerClaude(s01, { ...r, claude_code: null })).toBe(true);
 });

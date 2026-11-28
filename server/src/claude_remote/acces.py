@@ -27,6 +27,7 @@ from typing import Any
 
 import asyncssh
 
+from .etat_claude import ETAT, analyser
 from .models import NOM_ATELIER, Atelier, AtelierItem, Conteneur, Machine, MachineCheck, Service, Services
 from .relay import option_rebond, ssh_destination
 
@@ -52,10 +53,6 @@ def commande_installation(conteneur: bool = False, dossier: str | None = None) -
     return (
         f's=; [ "$(id -u)" = 0 ] || s="sudo -n"; curl -fsSL {SCRIPT_INSTALLATION} | $s bash -s -- {" ".join(options)}'
     )
-
-
-# Versions de claude-remote et de Claude Code sur la machine ; « absent » si l'un manque.
-VERSIONS = "claude-remote --version 2>/dev/null || echo absent; claude --version 2>/dev/null || echo absent"
 
 
 class AccesError(Exception):
@@ -121,11 +118,12 @@ def decouper(dest: str) -> tuple[str | None, str, int]:
 
 
 async def verifier(ssh: Sequence[str], machine: Machine, via: str | None, secondes: float = 20) -> MachineCheck:
-    """Se connecte avec les clés (jamais de mot de passe) et lit les versions installées."""
+    """Se connecte avec les clés (jamais de mot de passe), lit les versions installées et si Claude Code est
+    connecté."""
     if not machine.ssh_target:
         return MachineCheck(ok=False, erreur="pas de cible SSH")
     cmd = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *option_rebond(ssh, via)]
-    cmd += ["--", ssh_destination(machine.ssh_target), VERSIONS]
+    cmd += ["--", ssh_destination(machine.ssh_target), ETAT]
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
@@ -140,9 +138,7 @@ async def verifier(ssh: Sequence[str], machine: Machine, via: str | None, second
     if proc.returncode != 0:
         lignes = [x for x in err.decode(errors="replace").splitlines() if x.strip()]
         return MachineCheck(ok=False, erreur=lignes[-1] if lignes else f"ssh a échoué (code {proc.returncode})")
-    lignes = [x.strip() for x in out.decode(errors="replace").splitlines() if x.strip()]
-    versions = [None if x == "absent" else x for x in [*lignes, "absent", "absent"][:2]]
-    return MachineCheck(ok=True, claude_remote=versions[0], claude_code=versions[1])
+    return analyser(out.decode(errors="replace"))
 
 
 async def _cle_hote(
@@ -249,18 +245,40 @@ async def terminal(
     known_hosts: Path | None = None,
     taille: tuple[int, int] = (80, 24),
     secondes: float = 20,
+    commande: str | None = None,
 ) -> AsyncIterator[asyncssh.SSHClientProcess[str]]:
-    """Un shell interactif sur la machine (terminal de secours), avec la clé de l'app. `taille` : (colonnes, lignes)."""
+    """Un shell interactif sur la machine (terminal de secours), avec la clé de l'app, ou `commande` dans un
+    terminal (connexion de Claude Code…). `taille` : (colonnes, lignes)."""
     async with contextlib.AsyncExitStack() as pile:
         with _erreurs("clé de l'app refusée : pose d'abord la clé sur cette machine"):
             async with asyncio.timeout(secondes):
                 auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
                 conn = await pile.enter_async_context(_connecter(machine, via, cle, known_hosts, **auth))
                 proc = await conn.create_process(
-                    term_type="xterm-256color", term_size=taille, stderr=asyncssh.STDOUT, encoding="utf-8"
+                    commande, term_type="xterm-256color", term_size=taille, stderr=asyncssh.STDOUT, encoding="utf-8"
                 )
         pile.callback(proc.close)
         yield proc
+
+
+class CanalSsh:
+    """Le terminal SSH vu comme un `etat_claude.Canal`, pour le pont avec le navigateur."""
+
+    def __init__(self, proc: asyncssh.SSHClientProcess[str]) -> None:
+        self.proc = proc
+
+    async def lire(self) -> str:
+        return await self.proc.stdout.read(4096)
+
+    def ecrire(self, data: str) -> None:
+        self.proc.stdin.write(data)
+
+    def taille(self, cols: int, rows: int) -> None:
+        self.proc.change_terminal_size(cols, rows)
+
+    async def attendre(self) -> int | None:
+        await self.proc.wait()
+        return self.proc.exit_status
 
 
 @contextlib.asynccontextmanager

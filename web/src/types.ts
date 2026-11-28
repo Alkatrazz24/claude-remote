@@ -27,6 +27,8 @@ export interface Machine {
   kind?: MachineKind | null; // serveur ou nœud ; vide pour le nœud de contact
   parent_id?: string | null; // le serveur d'un nœud
   claude_code_version: string | null;
+  /** Claude Code connecté sur la machine au dernier test ; null ou absent si on ne sait pas. */
+  claude_connecte?: boolean | null;
   last_seen?: string | null;
 }
 
@@ -42,8 +44,15 @@ export interface MachineCheck {
   ok: boolean;
   claude_remote: string | null;
   claude_code: string | null;
+  /** `claude auth status` : connecté ou non (null si Claude Code manque ou ne sait pas le dire). */
+  claude_connecte?: boolean | null;
+  /** « abonnement », « clé d'API »… */
+  claude_methode?: string | null;
   erreur: string | null;
 }
+
+/** Ce que le terminal de l'interface lance à la place d'un shell. */
+export type TerminalAction = "connexion" | "installer-claude";
 
 export interface Session {
   id: string;

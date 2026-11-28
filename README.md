@@ -28,8 +28,10 @@ Le script installe uv (qui fournit Python 3.12) et Node.js 22 s'ils manquent, cl
 `/etc/claude-remote/env` (0600) et lance le service `claude-remote`. Le relancer met à jour l'installation.
 Options : `--ref <commit>`, `--host`, `--port`, `--sans-service`, `--desinstaller` (voir `--help`).
 
-Seule étape à la main, une fois : connecter Claude Code en root avec ton abonnement (`claude` puis `/login`).
-Le script ne lit jamais ces identifiants.
+Seule étape restante, une fois : connecter Claude Code avec ton abonnement. Depuis l'interface : écran Machines,
+« Tester » puis « Se connecter » sur la ligne du serveur (`claude auth login` dans un terminal de l'interface :
+ouvre le lien, connecte-toi, colle le code). Ou à la main, en root : `claude` puis `/login`. Ni le script ni
+l'app ne lisent jamais ces identifiants.
 
 Par défaut, l'interface n'écoute que sur la machine elle-même. Depuis ton poste :
 
@@ -66,8 +68,9 @@ la session principale tourne sur ton poste, et chaque sous-session part sur la m
 
 1. Sur chaque machine à piloter : claude-remote et Claude Code connecté avec ton abonnement. Le plus simple :
    bouton **Installer** de l'écran Machines (après « Poser la clé ») ; il lance dans le terminal de secours
-   `scripts/installer.sh --relais` (la commande seule, sans interface ni service), puis tu fais `claude` et
-   `/login` dans ce même terminal. À la main : `curl -fsSL …/scripts/installer.sh | sudo bash -s -- --relais`.
+   `scripts/installer.sh --relais` (la commande seule, sans interface ni service), puis « Tester » et
+   « Se connecter ». La colonne Claude Code dit pour chaque machine s'il est installé et connecté ; s'il manque,
+   « Installer Claude Code » lance son installateur officiel. À la main : `curl -fsSL …/scripts/installer.sh | sudo bash -s -- --relais`.
    **En conteneur** fait de même avec l'image (Podman, ou Docker s'il est là ; `--relais --conteneur`) : la
    machine n'a besoin que du moteur de conteneurs, et Claude n'y voit que le conteneur, le réseau de l'hôte et
    les clés SSH du compte (en lecture seule). Le paquet `ghcr.io/alkatrazz24/claude-remote` doit être public.

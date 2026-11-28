@@ -1,4 +1,4 @@
-import type { Machine, PermissionMode, SessionKind, SessionStatus } from "./types";
+import type { Machine, MachineCheck, PermissionMode, SessionKind, SessionStatus } from "./types";
 
 export const KIND: Record<SessionKind, string> = {
   principal: "session principale",
@@ -58,4 +58,23 @@ export function installCommand(conteneur = false): string {
     "curl -fsSL https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh" +
     ` | $s bash -s -- --relais${conteneur ? " --conteneur" : ""}\r`
   );
+}
+
+export interface EtatClaude {
+  ok: boolean;
+  text: string;
+  /** Installé mais pas connecté (ou connecté avec une clé d'API) : proposer « Se connecter ». */
+  aConnecter?: boolean;
+}
+
+/** L'état de Claude Code en une phrase, après un test de la machine. */
+export function claudeState(r: MachineCheck): EtatClaude {
+  if (!r.ok) return { ok: false, text: r.erreur ?? "machine injoignable" };
+  if (!r.claude_code) return { ok: false, text: "Claude Code n'est pas installé sur cette machine." };
+  if (r.claude_connecte === true && r.claude_methode === "clé d'API")
+    return { ok: false, aConnecter: true, text: `Claude Code ${r.claude_code} est connecté avec une clé d'API : claude-remote demande ton abonnement.` };
+  if (r.claude_connecte === true)
+    return { ok: true, text: `Claude Code ${r.claude_code} est connecté${r.claude_methode ? ` (${r.claude_methode})` : ""}.` };
+  if (r.claude_connecte === false) return { ok: false, aConnecter: true, text: `Claude Code ${r.claude_code} est installé mais pas connecté.` };
+  return { ok: true, aConnecter: true, text: `Claude Code ${r.claude_code} est installé ; sa connexion n'a pas pu être vérifiée (version trop ancienne ?).` };
 }

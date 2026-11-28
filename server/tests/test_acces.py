@@ -54,8 +54,11 @@ if "nu" in cible:
     print("absent"); print("absent")
 elif "claude-seul" in cible:
     print("absent"); print("2.1.400 (Claude Code)")
+elif "deconnecte" in cible:
+    print("claude-remote 0.1.0"); print("2.1.400 (Claude Code)"); print("@@claude-auth@@"); print('{"loggedIn": false}')
 else:
-    print("claude-remote 0.1.0"); print("2.1.400 (Claude Code)")
+    print("claude-remote 0.1.0"); print("2.1.400 (Claude Code)"); print("@@claude-auth@@")
+    print('{"loggedIn": true, "authMethod": "claude.ai", "email": "x@exemple.org"}')
 """
 
 
@@ -101,12 +104,22 @@ def _executer(maison: Path):  # type: ignore[no-untyped-def]
                 p.stdout.write(f"recu {ligne} {cols}x{rows}\r\n")
             p.exit(0)
             return
+        env = {"HOME": str(maison), "PATH": f"{maison}/bin:/usr/bin:/bin"}
+        if p.get_terminal_type():  # une commande dans un terminal (connexion de Claude Code) : sortie au fil de l'eau
+            proc = await asyncio.create_subprocess_exec(
+                "sh", "-c", p.command, env=env, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE
+            )
+            assert proc.stdout is not None
+            while ligne := await proc.stdout.readline():
+                p.stdout.write(ligne.decode().replace("\n", "\r\n"))
+            p.exit(await proc.wait())
+            return
         entree = await p.stdin.read()
         proc = await asyncio.create_subprocess_exec(
             "sh",
             "-c",
             p.command or "",
-            env={"HOME": str(maison), "PATH": f"{maison}/bin:/usr/bin:/bin"},
+            env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -200,6 +213,9 @@ async def test_tester(tmp_path: Path) -> None:
     m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target="root@s01")
     r = await verifier(ssh, m, None)
     assert r.ok and r.claude_remote == "claude-remote 0.1.0" and r.claude_code == "2.1.400 (Claude Code)"
+    assert r.claude_connecte is True and r.claude_methode == "abonnement"
+    r = await verifier(ssh, m.model_copy(update={"ssh_target": "root@deconnecte"}), None)
+    assert r.ok and r.claude_connecte is False
     r = await verifier(ssh, m.model_copy(update={"ssh_target": "root@nu"}), None)
     assert r.ok and r.claude_remote is None and r.claude_code is None
     r = await verifier(ssh, m.model_copy(update={"ssh_target": "refus@x"}), None)
@@ -241,6 +257,8 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
     assert r.json()["ok"] and r.json()["claude_code"] == "2.1.400 (Claude Code)"
     m = store.get_machine("gpu-1")
     assert m is not None and m.claude_code_version == "2.1.400 (Claude Code)" and m.last_seen
+    assert m.claude_connecte is True
+    assert "exemple.org" not in r.text  # de `claude auth status`, l'adresse ne sort pas
 
     # Claude Code déjà là, mais pas claude-remote : la machine n'est pas prête, le bouton Installer reste.
     # (Et un nom d'hôte avec un tiret, comme noeud-a1, est accepté.)
@@ -295,7 +313,7 @@ async def test_terminal(sshd: tuple[int, Path], tmp_path: Path) -> None:
 
 
 async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path) -> None:
-    port, _ = sshd
+    port, maison = sshd
     cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
@@ -316,6 +334,26 @@ async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert ws.close_code == 1000
+
+        # Se connecter à Claude Code : `claude auth login` dans le terminal, et le canal dit s'il a abouti.
+        (maison / "bin").mkdir()
+        faux = maison / "bin" / "claude"
+        faux.write_text(
+            '#!/bin/sh\necho "auth $1 $2 : ouvre https://exemple.org"\n[ -e "$HOME/refus" ] && exit 3\nexit 0\n'
+        )
+        faux.chmod(0o755)
+        async with ws_connect(f"{base}/s01?t=secret&action=connexion") as ws:
+            assert "auth auth login : ouvre" in await _lire_jusqu_a(ws, "ouvre")
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 1000
+        (maison / "refus").touch()
+        async with ws_connect(f"{base}/s01?t=secret&action=connexion") as ws:
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 4500 and "code 3" in (ws.close_reason or "")
 
         for chemin, code in (("s01?t=faux", 4401), ("zz?t=secret", 4404), ("poste?t=secret", 4409)):
             async with ws_connect(f"{base}/{chemin}") as ws:

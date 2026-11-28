@@ -64,7 +64,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/installer(-conteneur)?)?)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|machines|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -103,7 +103,9 @@ export function App() {
         <TerminalView
           machineId={id}
           machine={state.machines.find((m) => m.id === id)}
-          command={then ? installCommand(then === "installer-conteneur") : undefined}
+          command={then?.startsWith("installer") && then !== "installer-claude" ? installCommand(then === "installer-conteneur") : undefined}
+          action={then === "connexion" || then === "installer-claude" ? then : undefined}
+          onChanged={(machines) => dispatch({ type: "machines", machines })}
         />
       </Suspense>
     );
