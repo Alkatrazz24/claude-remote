@@ -54,6 +54,7 @@ from .catalogue import (
     inventaire_ssh,
     lire_local,
     plugins_disponibles,
+    semer_selection,
     sortie_locale,
     sortie_ssh,
     verifier_dossier,
@@ -120,6 +121,7 @@ def create_app(
 
     app = FastAPI(title="claude-remote", version=__version__)
     store = manager.store
+    semer_selection(store)  # les skills choisies par claude-remote, dans le catalogue dès le départ
 
     def check(given: str | None) -> bool:
         return token is None or (given is not None and secrets.compare_digest(given, token))

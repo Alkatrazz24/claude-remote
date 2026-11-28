@@ -358,3 +358,6 @@ ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .bico.agents { grid-template-columns: none; gap: 0; margin-top: 0 } /* ne pas hériter de la grille .agents */
 .irow .iver { display: flex; align-items: center; gap: 6px }
 .irow .iver .upd { margin-left: 0 }
+.badge.sel { background: var(--accent-soft); color: var(--accent) }
+.selection { margin: 12px 0 }
+.selection p { margin: 2px 0 0 }

@@ -87,3 +87,16 @@ test("le catalogue marque ce qui est installé et replie les plugins des marché
   await userEvent.type(screen.getByLabelText("Rechercher"), "navig");
   expect(screen.getByRole("article", { name: "plugin playwright@officiel" })).toBeInTheDocument();
 });
+
+test("la sélection claude-remote s'installe d'un clic là où elle manque", async () => {
+  const sel = { genre: "skills" as const, nom: "reseau", description: "Réseau", version: "1.0.0", source: "claude-remote", contenu: "", maj: null };
+  vi.spyOn(api, "catalogue").mockResolvedValue({ ...cat, elements: [...cat.elements, sel] });
+  vi.spyOn(api, "inventaire").mockImplementation((id) =>
+    Promise.resolve({ skills: id === "s01" ? [{ nom: "reseau", version: "1.0.0", dossier: "~" }] : [], agents: [], plugins: [], erreur_plugins: null }),
+  );
+  const installer = vi.spyOn(api, "installer").mockResolvedValue([]);
+  render(<CatalogueView machines={machines} tab="installe" onCreated={vi.fn()} />);
+  const bloc = await screen.findByRole("region", { name: "Sélection claude-remote" });
+  await userEvent.click(within(bloc).getByRole("button", { name: "Installer là où elle manque" }));
+  expect(installer).toHaveBeenCalledWith("skills", "reseau", ["poste", "gpu-1"], null);
+});

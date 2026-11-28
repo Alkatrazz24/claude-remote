@@ -101,7 +101,7 @@ async def test_installer_en_lot(
         r = await c.put("/api/catalogue/skills/systemd", json={"contenu": SKILL})
         assert r.status_code == 200 and r.json()["version"] == "1.4.0"
         cat = (await c.get("/api/catalogue")).json()
-        assert [e["nom"] for e in cat["elements"]] == ["systemd"]
+        assert [e["nom"] for e in cat["elements"] if e["source"] != "claude-remote"] == ["systemd"]
         assert cat["plugins"][0]["id"] == "playwright@officiel" and cat["erreur_plugins"] is None
 
         # La skill dans le ~/.claude de s01 et du poste, puis dans un dossier de projet de s01.
@@ -153,3 +153,30 @@ async def test_installer_en_lot(
         assert (await c.post("/api/catalogue/skills/systemd/importer/poste")).json()["source"] == "poste"
         assert (await c.delete("/api/catalogue/agents/reseau")).status_code == 204
         assert (await c.delete("/api/catalogue/agents/reseau")).status_code == 404
+
+
+def test_selection_semee_une_fois(tmp_path: Path) -> None:
+    from claude_remote import catalogue
+    from claude_remote.catalogue import semer_selection
+
+    store = Store(tmp_path / "db.sqlite")
+    noms = semer_selection(store)
+    assert {"etat-machine", "services-systemd", "reseau"} <= set(noms)
+    for e in store.list_catalogue():  # chaque skill a son en-tête : nom, description, version
+        assert e.source == "claude-remote" and e.description and e.version
+        assert entete(e.contenu)["name"] == e.nom
+    assert semer_selection(store) == []  # déjà semée
+
+    store.delete_catalogue("skills", "reseau")  # retirée par la personne : elle ne revient pas
+    store.put_catalogue(element("skills", "stockage", "---\nversion: 9.0.0\n---\n", "projet"))  # remplacée
+    selection = tmp_path / "selection"
+    for nom in ("reseau", "stockage", "etat-machine"):
+        (selection / "skills" / nom).mkdir(parents=True)
+        (selection / "skills" / nom / "SKILL.md").write_text(f"---\nname: {nom}\nversion: 2.0.0\n---\n")
+    catalogue.SELECTION, avant = selection, catalogue.SELECTION
+    try:
+        assert semer_selection(store) == ["etat-machine"]  # seule la skill intacte est mise à jour
+    finally:
+        catalogue.SELECTION = avant
+    assert store.get_catalogue("skills", "reseau") is None
+    assert (store.get_catalogue("skills", "stockage") or element("skills", "x", "", "")).version == "9.0.0"
