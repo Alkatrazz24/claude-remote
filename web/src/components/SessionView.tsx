@@ -5,6 +5,7 @@ import type { Machine, Session, SessionEvent } from "../types";
 import { MachineTag, Pill, useToast } from "./bits";
 import { Activite } from "./Activite";
 import { MiniTree } from "./MiniTree";
+import { SupprimerSession } from "./SupprimerSession";
 import { Thread } from "./Thread";
 
 interface Props {
@@ -15,9 +16,10 @@ interface Props {
   parentEvents?: SessionEvent[]; // pour un fork : l'historique de la session d'origine
   loadEvents: (id: string) => Promise<void>;
   onCreated: (s: Session) => void;
+  onDeleted: (ids: string[]) => void;
 }
 
-export function SessionView({ session: s, sessions, machines, events, parentEvents, loadEvents, onCreated }: Props) {
+export function SessionView({ session: s, sessions, machines, events, parentEvents, loadEvents, onCreated, onDeleted }: Props) {
   const toast = useToast();
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -209,6 +211,7 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
             >
               Forker ici
             </button>
+            <SupprimerSession s={s} sessions={sessions} onDeleted={onDeleted} />
           </div>
         </div>
       </div>

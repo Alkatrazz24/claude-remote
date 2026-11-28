@@ -361,3 +361,7 @@ ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .badge.sel { background: var(--accent-soft); color: var(--accent) }
 .selection { margin: 12px 0 }
 .selection p { margin: 2px 0 0 }
+.ckl.colonne { list-style: none; padding: 0; margin: 0; flex-direction: column; flex-wrap: nowrap; max-height: 320px; overflow: auto }
+.ckl.colonne .note { margin-left: auto; padding-left: 12px }
+.nettoyer { margin-top: 16px }
+.ckl.colonne label { width: 100% }

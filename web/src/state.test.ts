@@ -47,3 +47,14 @@ test("les demandes d'accord d'outil sont suivies aussi", () => {
   s = reducer(s, { type: "event", event: ev(2, "permission_decision", { approval_id: 7, decision: "approved" }, "x") });
   expect(s.pending).toEqual({});
 });
+
+test("une session supprimée disparaît avec ses événements et ses demandes en attente", () => {
+  const a = session({ id: "a" });
+  const b = session({ id: "b" });
+  let s = reducer(initialState, { type: "loaded", machines: [], sessions: [a, b] });
+  s = { ...s, events: { a: [], b: [] }, pending: { 1: "a", 2: "b" } };
+  s = reducer(s, { type: "deleted", ids: ["a"] });
+  expect(Object.keys(s.sessions)).toEqual(["b"]);
+  expect(Object.keys(s.events)).toEqual(["b"]);
+  expect(s.pending).toEqual({ 2: "b" });
+});

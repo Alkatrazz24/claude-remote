@@ -292,3 +292,27 @@ async def test_sub_session_on_node_runs_on_its_server() -> None:
     assert sub.reglages.model == "opus" and sub.reglages.consignes is None
     assert runners["s01"].calls and not runners["n1"].calls
     assert "n1 (nœud du serveur s01)" in await manager.list_sessions()
+
+
+async def test_supprimer_une_session_et_ses_descendantes(manager: SessionManager) -> None:
+    s = await manager.create(principal())
+    await manager.drain()
+    f = await manager.fork(s.id, ForkCreate())
+    await manager.drain()
+    autre = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="main", prompt="ailleurs"))
+    await manager.drain()
+    q = manager.bus.subscribe()
+
+    manager.store.update_session(f.id, status=SessionStatus.RUNNING)
+    with pytest.raises(SessionError) as e:  # un tour en cours dans la descendance : refusé
+        manager.delete(s.id)
+    assert e.value.code == 409
+    manager.store.update_session(f.id, status=SessionStatus.WAITING_INPUT)
+
+    assert sorted(manager.delete(s.id)) == sorted([s.id, f.id])
+    assert [x.id for x in manager.store.list_sessions()] == [autre.id]
+    assert manager.store.list_events(s.id) == []
+    assert q.get_nowait() == {"type": "sessions_deleted", "ids": [s.id, f.id]}
+    with pytest.raises(SessionError) as e:
+        manager.delete(s.id)
+    assert e.value.code == 404

@@ -54,6 +54,10 @@ async def test_session_flow(client: httpx.AsyncClient, manager: SessionManager) 
     assert tree[0]["id"] == sid and tree[0]["children"][0]["id"] == fork_id
     assert tree[0]["children"][0]["fork_point"] == 4
 
+    r = await client.delete(f"/api/sessions/{sid}")
+    assert r.status_code == 200 and sorted(r.json()["supprimees"]) == sorted([sid, fork_id])
+    assert (await client.get("/api/sessions")).json() == []
+
 
 async def test_errors_are_readable(client: httpx.AsyncClient) -> None:
     r = await client.get("/api/sessions/inconnue")

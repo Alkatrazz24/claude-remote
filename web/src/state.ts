@@ -17,6 +17,7 @@ export type Action =
   | { type: "events"; sessionId: string; events: SessionEvent[] }
   | { type: "event"; event: SessionEvent }
   | { type: "live"; live: Live }
+  | { type: "deleted"; ids: string[] }
   | { type: "machines"; machines: Machine[] };
 
 export const initialState: State = {
@@ -77,6 +78,12 @@ export function reducer(state: State, action: Action): State {
     }
     case "live":
       return { ...state, live: action.live };
+    case "deleted": {
+      const gone = new Set(action.ids);
+      const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone.has(k)));
+      const pending = Object.fromEntries(Object.entries(state.pending).filter(([, sid]) => !gone.has(sid)));
+      return { ...state, sessions: keep(state.sessions), events: keep(state.events), pending };
+    }
   }
 }
 
