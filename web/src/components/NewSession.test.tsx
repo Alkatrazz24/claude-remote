@@ -34,6 +34,9 @@ test("démarrer une sous-session sur worker-1 envoie la bonne demande", async ()
   await user.click(screen.getByRole("button", { name: /worker-1/ }));
   await user.clear(screen.getByLabelText("Dossier de travail"));
   await user.type(screen.getByLabelText("Dossier de travail"), "/opt/app");
+  await user.selectOptions(screen.getByLabelText("Modèle"), "sonnet");
+  await user.selectOptions(screen.getByLabelText("Effort"), "high");
+  await user.type(screen.getByLabelText("Consignes"), "Réponds en français.");
   await user.type(screen.getByLabelText("Premier message"), "Prépare l'application");
   await user.click(screen.getByRole("button", { name: "Démarrer la session" }));
   expect(await screen.findByRole("list", { name: "Démarrage" })).toBeInTheDocument();
@@ -45,7 +48,18 @@ test("démarrer une sous-session sur worker-1 envoie la bonne demande", async ()
     parent_id: "p",
     cwd: "/opt/app",
     permission_mode: "default",
+    reglages: { model: "sonnet", effort: "high", consignes: "Réponds en français.", atelier: true },
   });
+});
+
+test("sans session principale, un bouton la met en place d'un coup", async () => {
+  const p = session({ id: "p", kind: "principal" });
+  const principal = vi.spyOn(api, "principal").mockResolvedValue(p);
+  const onCreated = vi.fn();
+  render(<NewSession machines={machines} sessions={[]} onCreated={onCreated} reducedMotion />);
+  await userEvent.click(screen.getByRole("button", { name: "Mettre en place la session principale" }));
+  expect(principal).toHaveBeenCalledWith({ reglages: { model: null, effort: null, consignes: null, atelier: true } });
+  expect(onCreated).toHaveBeenCalledWith(p);
 });
 
 test("un fork reste sur la machine de la principale", async () => {

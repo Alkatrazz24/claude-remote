@@ -3,6 +3,7 @@ import { api } from "../api";
 import { KIND, MODE, hhmm, machineColor } from "../labels";
 import type { Machine, Session, SessionEvent } from "../types";
 import { MachineTag, Pill, useToast } from "./bits";
+import { Activite } from "./Activite";
 import { MiniTree } from "./MiniTree";
 import { Thread } from "./Thread";
 
@@ -186,6 +187,10 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
                 <Pill status={s.status} />
               </span>
             </div>
+          </div>
+          <div>
+            <h2>Réglages et activité</h2>
+            <Activite s={s} />
           </div>
           <div>
             <h2>Arbre</h2>

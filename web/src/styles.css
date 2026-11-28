@@ -261,3 +261,6 @@ a.btn.primary { color: var(--panel) }
 .ok-line { margin: 0; color: var(--ok) }
 .btn.danger { border-color: var(--crit); color: var(--crit) }
 .envs a small { margin-left: auto; color: var(--muted); font-size: .74rem }
+.field label.inline { display: flex; gap: 8px; align-items: center; color: var(--fg) }
+.field label.inline input { width: auto }
+.consignes { white-space: pre-wrap; font-size: .82rem }
