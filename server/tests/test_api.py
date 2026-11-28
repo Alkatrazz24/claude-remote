@@ -113,3 +113,16 @@ async def test_serves_built_interface(manager: SessionManager, tmp_path: Path) -
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         assert "claude-remote" in (await c.get("/")).text
         assert (await c.get("/api/health")).json()["status"] == "ok"  # l'API garde la priorité
+
+
+async def test_mise_en_place_de_la_session_principale(client: httpx.AsyncClient, manager: SessionManager) -> None:
+    r = await client.post("/api/principal", json={"reglages": {"model": "opus", "effort": "max"}})
+    assert r.status_code == 201, r.text
+    s = r.json()
+    assert s["kind"] == "principal" and s["machine_id"] == "main" and s["reglages"]["effort"] == "max"
+    await manager.drain()
+    r = await client.post("/api/principal", json={})
+    assert r.status_code == 200 and r.json()["id"] == s["id"]  # déjà ouverte : on la retrouve
+    assert (await client.post("/api/principal", json={"reglages": {"effort": "turbo"}})).status_code == 422
+    arbre = (await client.get("/api/sessions/tree")).json()
+    assert arbre[0]["agents"] == [] and arbre[0]["outils"] == 0 and "en_attente" in arbre[0]

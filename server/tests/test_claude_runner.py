@@ -280,3 +280,58 @@ async def test_tool_handlers_call_the_orchestrator() -> None:
     (only,) = runner.sdk_tools(sub)
     await only.handler({"summary": "fini"})
     assert orch.calls[-1] == ("result", ("s1", "fini"))
+
+
+async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    from claude_remote.models import Reglages
+
+    claude = Path(tmp_path) / ".claude"
+    (claude / "agents").mkdir(parents=True)
+    (claude / "agents" / "reseau-s01.md").write_text(
+        "---\nname: reseau-s01\ndescription: Le réseau de s01\ntools: Bash, Read\nmodel: sonnet\n---\nVLAN 10 et 20.\n"
+    )
+    (claude / "agents" / "liste.md").write_text("---\ndescription: x\ntools:\n  - Read\n  - Grep\n---\nCorps\n")
+    (claude / "agents" / "vide.md").write_text("---\nname: vide\n---\n")  # sans consignes : ignoré
+    (claude / "skills" / "sauvegarde").mkdir(parents=True)
+    (claude / "skills" / "sauvegarde" / "SKILL.md").write_text("---\nname: sauvegarde\n---\nrestic")
+    (claude / "CLAUDE.md").write_text("# s01\nCluster de calcul.\n")
+
+    vus: list[Path] = []
+    sdk = FakeSDK(result())
+
+    async def query_fn(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
+        plugin = Path(options.plugins[0]["path"])
+        vus.append(plugin)
+        assert (plugin / "skills" / "sauvegarde" / "SKILL.md").read_text().endswith("restic")
+        assert (plugin / ".claude-plugin" / "plugin.json").is_file()
+        async for m in sdk(prompt=prompt, options=options):
+            yield m
+
+    reglages = Reglages(model="opus", effort="high", consignes="Pas de redémarrage.")
+    s = session().model_copy(update={"reglages": reglages})
+    await ClaudeRunner(query_fn=query_fn, maison=Path(tmp_path)).run_turn(TurnRequest(s, "x", None, False), Recorder())
+    o = sdk.options
+    assert o is not None
+    assert o.model == "opus" and o.effort == "high" and o.skills == "all" and o.setting_sources == []
+    assert o.agents is not None and sorted(o.agents) == ["liste", "reseau-s01"]
+    a = o.agents["reseau-s01"]
+    assert (a.description, a.prompt, a.tools, a.model) == (
+        "Le réseau de s01",
+        "VLAN 10 et 20.",
+        ["Bash", "Read"],
+        "sonnet",
+    )
+    assert o.agents["liste"].tools == ["Read", "Grep"]
+    append = o.system_prompt["append"]  # type: ignore[index]
+    assert "Cluster de calcul." in append and "Pas de redémarrage." in append and "session principale" in append
+    assert not vus[0].exists()  # le plugin du tour est retiré après le tour
+
+    # Sans l'atelier : ni agents, ni skills, ni documentation de la machine.
+    sdk2 = FakeSDK(result())
+    s2 = session().model_copy(update={"reglages": Reglages(atelier=False)})
+    await ClaudeRunner(query_fn=sdk2, maison=Path(tmp_path)).run_turn(TurnRequest(s2, "x", None, False), Recorder())
+    o2 = sdk2.options
+    assert o2 is not None and o2.agents is None and o2.plugins == [] and o2.skills is None
+    assert "Cluster" not in o2.system_prompt["append"]  # type: ignore[index]

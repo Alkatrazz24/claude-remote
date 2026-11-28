@@ -136,8 +136,11 @@ READ_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "sed": frozenset(),  # vérifié à part : sans -i ni commande d'écriture
 }  # fmt: skip
 
-# Task lance un sous-agent dont chaque outil repasse par ce garde-fou.
-READ_TOOLS = frozenset({"Read", "Glob", "Grep", "LS", "TodoWrite", "NotebookRead", "WebSearch", "Task"})
+# Agent (anciennement Task) lance un sous-agent dont chaque outil repasse par ce garde-fou ; Skill ne fait que
+# charger les instructions d'une skill, dont les commandes repassent elles aussi par ici.
+READ_TOOLS = frozenset(
+    {"Read", "Glob", "Grep", "LS", "TodoWrite", "NotebookRead", "WebSearch", "Task", "Agent", "Skill"}
+)
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 SYSTEM_DIRS = ("/etc/", "/boot/", "/usr/", "/var/lib/", "/srv/", "/opt/", "/bin/", "/sbin/", "/lib")
 

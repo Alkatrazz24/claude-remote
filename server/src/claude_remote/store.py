@@ -21,6 +21,7 @@ from .models import (
     Machine,
     MachineKind,
     MachineRole,
+    Reglages,
     Session,
     SessionKind,
     SessionStatus,
@@ -50,6 +51,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     fork_point INTEGER,
     sdk_session_id TEXT,
     runs_on TEXT,
+    reglages TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT
 );
@@ -92,6 +94,8 @@ class Store:
             self._db.execute("ALTER TABLE sessions ADD COLUMN updated_at TEXT")
         if "runs_on" not in cols:  # base créée avant les sessions de nœud menées par leur serveur
             self._db.execute("ALTER TABLE sessions ADD COLUMN runs_on TEXT")
+        if "reglages" not in cols:  # base créée avant les réglages de session
+            self._db.execute("ALTER TABLE sessions ADD COLUMN reglages TEXT")
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(approvals)")}
         for col in ("kind TEXT NOT NULL DEFAULT 'tool'", "created_session_id TEXT"):  # jalon 4
             if col.split()[0] not in cols:
@@ -156,8 +160,8 @@ class Store:
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO sessions (id, title, kind, machine_id, parent_id, cwd, permission_mode, status,"
-                " fork_point, sdk_session_id, runs_on, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fork_point, sdk_session_id, runs_on, reglages, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     s.id,
                     s.title,
@@ -170,6 +174,7 @@ class Store:
                     s.fork_point,
                     s.sdk_session_id,
                     s.runs_on,
+                    s.reglages.model_dump_json(),
                     s.created_at,
                     s.updated_at or s.created_at,
                 ),
@@ -228,6 +233,27 @@ class Store:
             )
             for r in rows
         ]
+
+    def activite(self) -> dict[str, tuple[list[str], list[str], int]]:
+        """Par session : sous-agents lancés, skills utilisées et nombre d'appels d'outils."""
+        rows = self._db.execute(
+            "SELECT session_id, json_extract(payload, '$.name') AS nom,"
+            " json_extract(payload, '$.input.subagent_type') AS agent,"
+            " json_extract(payload, '$.input.skill') AS skill"
+            " FROM events WHERE type = ?",
+            (EventType.TOOL.value,),
+        ).fetchall()
+        agents: dict[str, set[str]] = {}
+        skills: dict[str, set[str]] = {}
+        outils: dict[str, int] = {}
+        for r in rows:
+            sid = r["session_id"]
+            outils[sid] = outils.get(sid, 0) + 1
+            if r["nom"] in ("Agent", "Task"):
+                agents.setdefault(sid, set()).add(str(r["agent"] or "general-purpose"))
+            elif r["nom"] == "Skill" and r["skill"]:
+                skills.setdefault(sid, set()).add(str(r["skill"]))
+        return {sid: (sorted(agents.get(sid, ())), sorted(skills.get(sid, ())), n) for sid, n in outils.items()}
 
     def count_events(self, session_id: str) -> int:
         row = self._db.execute("SELECT COUNT(*) FROM events WHERE session_id = ?", (session_id,)).fetchone()
@@ -313,6 +339,7 @@ def _session(r: sqlite3.Row) -> Session:
         fork_point=r["fork_point"],
         sdk_session_id=r["sdk_session_id"],
         runs_on=r["runs_on"],
+        reglages=Reglages.model_validate_json(r["reglages"]) if r["reglages"] else Reglages(),
         created_at=r["created_at"],
         updated_at=r["updated_at"] or r["created_at"],
     )

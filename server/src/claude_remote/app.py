@@ -13,7 +13,7 @@ import asyncssh
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi import Path as FastPath
 from fastapi.requests import Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
@@ -50,6 +50,7 @@ from .models import (
     MachineKind,
     MachineRole,
     MessageCreate,
+    PrincipalCreate,
     Services,
     Session,
     SessionCreate,
@@ -247,6 +248,13 @@ def create_app(
     @app.post("/api/sessions", status_code=201, dependencies=api)
     async def create_session(data: SessionCreate) -> Session:
         return await manager.create(data)
+
+    @app.post("/api/principal", dependencies=api)
+    async def setup_principal(data: PrincipalCreate, response: Response) -> Session:
+        """Met en place la session principale (sur le nœud de contact), ou renvoie celle déjà ouverte (200)."""
+        session, cree = await manager.principal(data)
+        response.status_code = 201 if cree else 200
+        return session
 
     @app.get("/api/sessions/{session_id}", dependencies=api)
     async def get_session(session_id: str) -> Session:

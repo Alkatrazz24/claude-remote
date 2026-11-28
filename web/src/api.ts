@@ -5,10 +5,12 @@ import type {
   Machine,
   MachineCheck,
   MachineCreate,
+  Reglages,
   Services,
   Session,
   SessionCreate,
   SessionEvent,
+  SessionNode,
 } from "./types";
 
 /** Préfixe des appels. Servie par le mode client (`/s/<serveur>/`), l'interface parle à ce serveur-là ;
@@ -85,6 +87,10 @@ export const api = {
   sessions: () => call<Session[]>("GET", "/api/sessions"),
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),
+  tree: () => call<SessionNode[]>("GET", "/api/sessions/tree"),
+  // Session principale sur le nœud de contact, mise en place d'un coup (ou celle déjà ouverte).
+  principal: (data: { prompt?: string; cwd?: string; reglages?: Partial<Reglages> } = {}) =>
+    call<Session>("POST", "/api/principal", data),
   send: (id: string, text: string) => call<Session>("POST", `/api/sessions/${id}/messages`, { text }),
   approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>
