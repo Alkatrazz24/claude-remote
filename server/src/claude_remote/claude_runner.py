@@ -60,6 +60,9 @@ from .runner import (
 # jusqu'à sa réponse. Au-delà, le hook échoue et on_failure="block" refuse l'outil.
 PERMISSION_TIMEOUT = 24 * 3600.0
 
+# Ce que Claude Code répond quand il n'est pas connecté ou que sa connexion a expiré.
+CONNEXION_PERDUE = re.compile(r"failed to authenticate|oauth|not logged in|/login|invalid api key|\b401\b", re.I)
+
 # Variables qui feraient passer Claude Code sur une clé d'API facturée au lieu de l'abonnement.
 API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
@@ -396,6 +399,11 @@ class ClaudeRunner:
                 sdk_id = msg.session_id or sdk_id
                 if msg.is_error:
                     detail = "; ".join(msg.errors or []) or msg.result or msg.subtype
+                    if CONNEXION_PERDUE.search(detail):
+                        raise RunnerError(
+                            "Claude Code n'est pas connecté sur cette machine, ou sa connexion a expiré : lance "
+                            f"« claude » puis « /login », une fois, avec ton abonnement. ({detail})"
+                        )
                     raise RunnerError(f"Claude Code a échoué : {detail}")
         return sdk_id
 

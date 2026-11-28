@@ -193,6 +193,13 @@ async def test_error_result_raises() -> None:
         await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False), Recorder())
 
 
+async def test_connexion_expiree_dit_quoi_faire() -> None:
+    expiree = result(error=True)
+    expiree.errors = ["Failed to authenticate: OAuth session expired and could not be refreshed"]
+    with pytest.raises(RunnerError, match=r"pas connecté.*« /login ».*OAuth session expired"):
+        await ClaudeRunner(query_fn=FakeSDK(expiree)).run_turn(TurnRequest(session(), "x", None, False), Recorder())
+
+
 async def test_no_session_means_not_logged_in() -> None:
     with pytest.raises(RunnerError, match="connecté"):
         await ClaudeRunner(query_fn=FakeSDK()).run_turn(TurnRequest(session(), "x", None, False), Recorder())
