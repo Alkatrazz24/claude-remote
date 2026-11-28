@@ -98,3 +98,40 @@ test("Lancer et Refuser transmettent la décision, puis la carte montre la sous-
   expect(screen.queryByRole("button", { name: "Lancer" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: /Pilotes GPU/ })).toHaveAttribute("href", "#/session/sub");
 });
+
+test("une demande d'accord d'outil : Autoriser envoie la réponse, puis la carte se referme", async () => {
+  const onDecide = vi.fn().mockResolvedValue(undefined);
+  const request = ev(1, "permission_request", {
+    approval_id: 9,
+    tool: "Bash",
+    input: { command: "dnf install -y htop" },
+    reason: "installation ou mise à jour de paquets",
+  });
+  const { rerender } = render(<Thread events={[request]} machineName="main" color="red" running={false} onDecide={onDecide} />);
+  const card = screen.getByRole("group", { name: "Demande d'accord : installation ou mise à jour de paquets" });
+  expect(card).toHaveTextContent("dnf install -y htop");
+  await userEvent.click(screen.getByRole("button", { name: "Autoriser" }));
+  expect(onDecide).toHaveBeenCalledWith(9, "approved");
+  expect(screen.getByRole("button", { name: "Refuser" })).toBeDisabled();
+
+  rerender(
+    <Thread
+      events={[request, ev(2, "permission_decision", { approval_id: 9, decision: "denied" })]}
+      machineName="main"
+      color="red"
+      running={false}
+      onDecide={onDecide}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Autoriser" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Refusé par toi/)).toBeInTheDocument();
+});
+
+test("une erreur de réponse s'affiche et rend les boutons", async () => {
+  const onDecide = vi.fn().mockRejectedValue(new Error("cette demande n'attend plus"));
+  const request = ev(1, "permission_request", { approval_id: 2, tool: "Write", input: { file_path: "/root/a" }, reason: "écriture" });
+  render(<Thread events={[request]} machineName="main" color="red" running={false} onDecide={onDecide} />);
+  await userEvent.click(screen.getByRole("button", { name: "Refuser" }));
+  expect(await screen.findByText("cette demande n'attend plus")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Autoriser" })).toBeEnabled();
+});

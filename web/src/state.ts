@@ -8,7 +8,7 @@ export interface State {
   sessions: Record<string, Session>;
   events: Record<string, SessionEvent[]>; // seulement les sessions ouvertes au moins une fois
   live: Live;
-  pending: Record<number, string>; // demandes de lancement sans réponse → session qui demande
+  pending: Record<number, string>; // demandes d'accord sans réponse (lancement, outil) → session qui demande
 }
 
 export type Action =
@@ -29,8 +29,8 @@ export const initialState: State = {
 
 function trackPending(pending: State["pending"], e: SessionEvent): State["pending"] {
   const id = Number(e.payload.approval_id);
-  if (e.type === "launch_request") return { ...pending, [id]: e.session_id };
-  if (e.type === "launch_decision" && id in pending) {
+  if (e.type === "launch_request" || e.type === "permission_request") return { ...pending, [id]: e.session_id };
+  if ((e.type === "launch_decision" || e.type === "permission_decision") && id in pending) {
     const next = { ...pending };
     delete next[id];
     return next;

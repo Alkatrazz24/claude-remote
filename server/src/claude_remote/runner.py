@@ -16,23 +16,30 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
+from .guard import classify
 from .models import EventType, Session, SessionKind
 
 Emit = Callable[[EventType, dict[str, Any]], Awaitable[None]]
 
 
 class Orchestrator(Protocol):
-    """Ce que les outils de claude-remote permettent à Claude (jalon 4).
+    """Ce que claude-remote offre à un tour de Claude.
 
-    La session principale peut proposer une sous-session et voir l'état des sessions ;
-    une sous-session peut renvoyer son résultat. Chaque méthode renvoie le texte que
-    Claude reçoit comme résultat de l'outil."""
+    Jalon 4 : la session principale peut proposer une sous-session et voir l'état des sessions ;
+    une sous-session peut renvoyer son résultat. Ces méthodes renvoient le texte que Claude
+    reçoit comme résultat de l'outil. Jalon 5 : demander l'accord de l'utilisateur avant un outil."""
 
     async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str: ...
 
     async def list_sessions(self) -> str: ...
 
     async def return_result(self, session_id: str, summary: str) -> str: ...
+
+    async def request_permission(
+        self, session_id: str, tool_name: str, tool_input: dict[str, Any], reason: str
+    ) -> bool:
+        """Attend la réponse de l'utilisateur : True s'il autorise l'outil."""
+        ...
 
 
 # Nom des outils, tels que Claude les voit : mcp__claude-remote__<nom>.
@@ -65,6 +72,34 @@ async def call_tool(orch: Orchestrator, session: Session, name: str, args: dict[
     if name == LIST_SESSIONS:
         return await orch.list_sessions()
     return await orch.return_result(session.id, str(args.get("summary", "")))
+
+
+def own_tool_names(kind: SessionKind) -> frozenset[str]:
+    """Les outils de claude-remote de ce type de session, sous le nom que Claude voit."""
+    return frozenset(f"mcp__{TOOL_SERVER}__{n}" for n in tools_for(kind))
+
+
+async def gate(req: TurnRequest, tool_name: str, tool_input: dict[str, Any], emit: Emit) -> str | None:
+    """Le garde-fou appliqué à un appel d'outil. Renvoie None si l'outil passe, sinon le message
+    de refus que Claude recevra. « À demander » attend la réponse de l'utilisateur."""
+    session = req.session
+    if req.orchestrator is not None and tool_name in own_tool_names(session.kind):
+        return None
+    verdict = classify(tool_name, tool_input, session.permission_mode, session.cwd)
+    if verdict.decision == "allow":
+        return None
+    if verdict.decision == "deny":
+        reason = (
+            f"claude-remote a bloqué {tool_name} : {verdict.reason}. Ce n'est jamais fait via Claude ; "
+            "si c'est vraiment voulu, l'utilisateur le fera lui-même dans un terminal."
+        )
+        await emit(EventType.TOOL, {"name": tool_name, "input": tool_input, "denied": True, "reason": reason})
+        return reason
+    if req.orchestrator is None:
+        return f"{tool_name} refusé : {verdict.reason}, et aucune demande d'accord n'est possible ici."
+    if await req.orchestrator.request_permission(session.id, tool_name, tool_input, verdict.reason):
+        return None
+    return f"L'utilisateur a refusé {tool_name} ({verdict.reason}). Ne réessaie pas sans lui demander."
 
 
 @dataclass(frozen=True)
@@ -140,8 +175,13 @@ class FakeRunner:
                 await emit(EventType.ASSISTANT_MESSAGE, {"text": step.text})
             elif step.kind == "tool":
                 tool_id = f"fake-tool-{uuid.uuid4().hex[:8]}"
-                await emit(EventType.TOOL, {"id": tool_id, "name": step.data["name"], "input": step.data["input"]})
-                if step.data.get("output"):
+                name, tool_input = step.data["name"], step.data["input"]
+                # Comme Claude Code : le garde-fou (hook PreToolUse) passe avant que l'appel ne parvienne.
+                refused = await gate(req, name, tool_input, emit)
+                await emit(EventType.TOOL, {"id": tool_id, "name": name, "input": tool_input})
+                if refused is not None:
+                    await emit(EventType.TOOL_RESULT, {"tool_use_id": tool_id, "output": refused, "is_error": True})
+                elif step.data.get("output"):
                     if self.delay:
                         await asyncio.sleep(self.delay)
                     result = {"tool_use_id": tool_id, "output": step.data["output"], "is_error": False}
@@ -198,6 +238,18 @@ def demo_runner(delay: float = 0.4) -> FakeRunner:
             START_SUBSESSION, machine_id="worker-1", cwd="/opt", title="Préparer worker-1", prompt="Vérifie le système."
         ),
         say("Proposition envoyée : lance-la si tu es d'accord."),
+    )
+    runner.when(
+        "installe",
+        say("Il faut installer le paquet : je te demande l'accord."),
+        tool("Bash", "dnf install -y htop", "Installé : htop-3.3.0"),
+        say("C'est fait."),
+    )
+    runner.when(
+        "formate",
+        say("Je tente de formater le disque."),
+        tool("Bash", "mkfs.ext4 /dev/sdb1", "ne doit jamais s'afficher"),
+        say("Bloqué par claude-remote : c'est à toi de le faire dans un terminal si c'est voulu."),
     )
     runner.when(
         "erreur",

@@ -1,0 +1,259 @@
+"""Garde-fou : décide, avant chaque outil, s'il passe, s'il attend l'accord de la personne ou s'il est refusé.
+
+Trois réponses :
+
+- « allow » : lecture seule (lire un fichier, `cat`, `ls`, `systemctl status`…), l'outil passe.
+- « ask »   : l'outil modifie quelque chose (commande qui n'est pas en lecture seule, écriture de
+  fichier…). La session attend que la personne autorise ou refuse dans l'interface.
+- « deny »  : action irréversible sur les disques ou le cluster, ou accès aux identifiants Claude.
+  Jamais via Claude, même avec un accord : la personne la tape elle-même dans un terminal.
+
+Le classement est volontairement prudent : une commande Bash n'est libre que si chacun de ses
+morceaux (séparés par `|`, `;`, `&&`, `||`) commence par une commande connue en lecture seule,
+sans redirection vers un fichier ni sous-commande. Tout le reste demande un accord.
+"""
+
+from __future__ import annotations
+
+import re
+import shlex
+from dataclasses import dataclass
+from typing import Any, Literal
+
+Decision = Literal["allow", "ask", "deny"]
+
+
+@dataclass(frozen=True)
+class Verdict:
+    decision: Decision
+    reason: str = ""
+
+
+ALLOW = Verdict("allow")
+
+# --- refus sans appel ---------------------------------------------------------------
+# (motif, raison). Les motifs s'appliquent à la commande en minuscules, y compris à ce qui est
+# passé à `ssh hôte '…'`, `kubectl exec` ou `bash -c`.
+DENY: list[tuple[str, str]] = [
+    (r"\bmkfs(\.\w+)?\b", "formatage d'un système de fichiers"),
+    (r"\bwipefs\b", "effacement de signatures disque"),
+    (r"\bdd\b[^|;&]*\bof=/dev/", "écriture brute sur un périphérique"),
+    (r"\bblkdiscard\b", "effacement d'un périphérique"),
+    (r"\bmdadm\b[^|;&]*--zero-superblock", "effacement d'un superbloc RAID"),
+    (r"\bmdadm\b[^|;&]*--create", "création d'une grappe RAID"),
+    (
+        r"\b(sgdisk|sfdisk|parted|fdisk)\b[^|;&]*(--zap|-z\b|-o\b|mklabel|--delete|\bd\b)",
+        "modification de la table de partitions",
+    ),
+    (r"\btalosctl\b[^|;&]*\breset\b", "réinitialisation d'un nœud Talos"),
+    (
+        r"\bkubectl\b[^|;&]*\bdelete\b[^|;&]*\b(ns|namespaces?|pv|persistentvolumes?|nodes?|crds?"
+        r"|customresourcedefinitions?)\b",
+        "suppression d'un namespace, volume, nœud ou CRD",
+    ),
+    (
+        r"\brm\s+(-[a-z]*r[a-z]*f?|-[a-z]*f[a-z]*r)[a-z]*\s+(--\s+)?(/|/\*|/srv/?|/home/?|/etc/?|/var/?|/usr/?|/boot/?"
+        r"|~/?)(\s|$|['\"])",
+        "suppression récursive d'un répertoire racine",
+    ),
+    (r"\bgit\s+push\b[^|;&]*(--force\b|--force-with-lease\b|\s-f\b|\s\+\S)", "réécriture d'historique Git distant"),
+    (r":\(\)\s*\{\s*:\|:&\s*\};:", "bombe fork"),
+]
+
+# Les identifiants de Claude Code : l'app ne les lit, ne les copie et ne les transmet jamais.
+CREDENTIALS = re.compile(r"\.credentials\.json|\.claude\.json|(^|[\s'\"=:/~])\.claude(/|\s|$|['\"])")
+CREDENTIALS_REASON = "accès aux identifiants ou aux données de Claude Code"
+
+# --- à demander : la raison affichée sur la carte -----------------------------------
+ASK: list[tuple[str, str]] = [
+    (
+        r"\b(reboot|poweroff|halt)\b|\bshutdown\b|\bsystemctl\s+(reboot|poweroff|halt|kexec)\b",
+        "redémarrage ou arrêt d'une machine",
+    ),
+    (
+        r"\bsystemctl\b[^|;&]*\b(start|stop|restart|reload|enable|disable|mask|unmask|kill|daemon-reload)\b",
+        "changement d'état d'un service systemd",
+    ),
+    (
+        r"\b(dnf|yum|apt|apt-get|zypper|pacman|apk)\s+(-\S+\s+)*(install|update|upgrade|remove|erase|reinstall"
+        r"|downgrade|autoremove|distro-sync|purge|add|del|-s|-r|-u)\b",
+        "installation ou mise à jour de paquets",
+    ),
+    (r"\b(pip3?|pipx|npm|uv)\s+(-\S+\s+)*(install|uninstall|upgrade|add|remove)\b", "installation de paquets"),
+    (r"\b(rpm|dpkg)\s+(-\S+\s+)*-(i|u|e|f|ivh|uvh|fvh|r|p|-install|-upgrade|-erase|-purge)\b", "paquets système"),
+    (r"\bmdadm\b", "modification de la grappe RAID"),
+    (
+        r"\bkubectl\b[^|;&]*\b(delete|apply|create|replace|patch|edit|scale|drain|cordon|uncordon|taint|label"
+        r"|annotate|set|exec|rollout\s+(restart|undo))\b",
+        "modification d'objets Kubernetes",
+    ),
+    (r"\bhelm\b[^|;&]*\b(install|upgrade|uninstall|rollback|delete)\b", "changement d'une release Helm"),
+    (r"\btalosctl\b", "action sur un nœud Talos"),
+    (r"\bargocd\b[^|;&]*\bapp\s+(sync|delete|set|rollback|terminate-op)\b", "action Argo CD"),
+    (r"\bansible-playbook\b", "exécution Ansible (vérifie --check / --diff d'abord)"),
+    (r"\b(nft|iptables|ip6tables|firewall-cmd|ufw)\b", "modification du pare-feu"),
+    (r"\bip\s+(link|addr|address|route)\s+(set|add|del|delete|flush|change|replace)\b", "modification réseau"),
+    (r"\b(virsh|virt-install)\b", "action sur une machine virtuelle"),
+    (r"\b(podman|docker|crictl|nerdctl)\b", "action sur un conteneur"),
+    (r"\b(useradd|userdel|usermod|groupadd|groupdel|passwd|chpasswd|visudo)\b", "gestion de comptes"),
+    (r"\brm\b", "suppression de fichiers"),
+    (r"\b(chmod|chown|chgrp)\b", "changement de droits"),
+    (r"\bcrontab\b", "modification de crontab"),
+    (r"\bgit\s+(push|reset\s+--hard|clean|branch\s+-d|checkout|commit|merge|rebase)\b", "action Git"),
+    (r"\bsed\b[^|;&]*\s-i", "modification de fichier en place"),
+    (r"\b(curl|wget)\b", "requête réseau"),
+    (r"\bssh\b", "commande sur une autre machine"),
+]
+
+# --- lecture seule ------------------------------------------------------------------
+READ_COMMANDS = frozenset(
+    {
+        "cat", "ls", "ll", "head", "tail", "less", "more", "wc", "sort", "uniq", "cut", "tr", "column",
+        "grep", "egrep", "fgrep", "rg", "zgrep", "zcat", "diff", "cmp", "file", "stat", "du", "df",
+        "free", "uptime", "uname", "hostname", "hostnamectl", "whoami", "id", "groups", "date", "pwd",
+        "echo", "printf", "true", "which", "type", "whereis", "realpath", "readlink", "basename", "dirname",
+        "ps", "pgrep", "top", "lscpu", "lsblk", "lsmem", "lspci", "lsusb", "lsof", "findmnt", "blkid",
+        "dmesg", "journalctl", "ss", "netstat", "nproc", "env", "printenv", "getent", "timedatectl",
+        "sensors", "nvidia-smi", "tree", "md5sum", "sha256sum", "sha1sum", "jq", "yq", "test", "[",
+    }
+)  # fmt: skip
+
+# Commandes lues seulement avec certains sous-commandes (premier mot → sous-commandes permises).
+READ_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "systemctl": frozenset(
+        {"status", "is-active", "is-enabled", "is-failed", "list-units", "list-unit-files", "list-timers",
+         "show", "cat", "--failed", "--version"}
+    ),
+    "kubectl": frozenset({"get", "describe", "logs", "top", "version", "api-resources", "explain", "events"}),
+    "git": frozenset({"status", "log", "diff", "show", "branch", "remote", "rev-parse", "describe", "blame"}),
+    "dnf": frozenset({"list", "info", "check-update", "repolist", "search", "provides", "history"}),
+    "apt": frozenset({"list", "show", "search", "policy"}),
+    "ip": frozenset({"addr", "address", "a", "link", "route", "r", "neigh", "-br", "-brief", "-4", "-6"}),
+    "mdadm": frozenset({"--detail", "-D", "--examine", "-E", "--query", "-Q"}),
+    "smartctl": frozenset({"-a", "-H", "-i", "-x", "-A", "--all", "--health", "--info"}),
+    "rpm": frozenset({"-q", "-qa", "-qi", "-ql", "-qf", "-qc", "-qd", "-qR"}),
+    "find": frozenset(),  # vérifié à part : ni -delete, ni -exec
+    "sed": frozenset(),  # vérifié à part : sans -i ni commande d'écriture
+}  # fmt: skip
+
+# Task lance un sous-agent dont chaque outil repasse par ce garde-fou.
+READ_TOOLS = frozenset({"Read", "Glob", "Grep", "LS", "TodoWrite", "NotebookRead", "WebSearch", "Task"})
+WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
+SYSTEM_DIRS = ("/etc/", "/boot/", "/usr/", "/var/lib/", "/srv/", "/opt/", "/bin/", "/sbin/", "/lib")
+
+# Redirections sans effet sur un fichier, retirées avant l'analyse.
+_HARMLESS_REDIRECT = re.compile(r"\d?>\s*/dev/null|\d?>&\d|&>\s*/dev/null")
+_SPLIT = re.compile(r"\|\||&&|[|;&\n]")
+
+
+def classify(tool_name: str, tool_input: dict[str, Any], permission_mode: str = "default", cwd: str = "/") -> Verdict:
+    """Classe un appel d'outil. `permission_mode` est celui de la session (default, acceptEdits ou plan)."""
+    text = _flat(tool_input)
+    if CREDENTIALS.search(text):
+        return Verdict("deny", CREDENTIALS_REASON)
+    if tool_name == "Bash":
+        return classify_command(str(tool_input.get("command") or ""))
+    if tool_name in READ_TOOLS:
+        return ALLOW
+    if tool_name in WRITE_TOOLS:
+        if permission_mode == "plan":
+            return Verdict("deny", "mode plan : aucune modification de fichier")
+        path = str(tool_input.get("file_path") or tool_input.get("notebook_path") or "")
+        if any(path.startswith(d) for d in SYSTEM_DIRS):
+            return Verdict("ask", f"écriture dans un fichier système ({path})")
+        if permission_mode == "acceptEdits" and _inside(path, cwd):
+            return ALLOW
+        return Verdict("ask", f"écriture du fichier {path or '?'}")
+    return Verdict("ask", f"outil {tool_name}")
+
+
+def classify_command(command: str) -> Verdict:
+    cmd = command.strip().lower()
+    if not cmd:
+        return ALLOW
+    for pattern, reason in DENY:
+        if re.search(pattern, cmd):
+            return Verdict("deny", reason)
+    if CREDENTIALS.search(cmd):
+        return Verdict("deny", CREDENTIALS_REASON)
+    if _read_only(cmd):
+        return ALLOW
+    for pattern, reason in ASK:
+        if re.search(pattern, cmd):
+            return Verdict("ask", reason)
+    return Verdict("ask", "commande qui n'est pas en lecture seule")
+
+
+def _read_only(cmd: str) -> bool:
+    cleaned = _HARMLESS_REDIRECT.sub(" ", cmd)
+    if any(tok in cleaned for tok in (">", "<(", "$(", "`", "\\\n")):
+        return False
+    return all(_read_only_part(part) for part in _SPLIT.split(cleaned) if part.strip())
+
+
+def _read_only_part(part: str) -> bool:
+    try:
+        words = shlex.split(part)
+    except ValueError:
+        return False
+    while words and re.fullmatch(r"[a-z_][a-z0-9_]*=\S*", words[0]):  # VAR=valeur devant la commande
+        words = words[1:]
+    if words and words[0] in ("sudo", "time", "nice", "timeout"):
+        words = words[1:]
+        while words and (words[0].startswith("-") or words[0].isdigit()):
+            words = words[1:]
+    if not words:
+        return True
+    name, args = words[0].rsplit("/", 1)[-1], words[1:]
+    if name in READ_COMMANDS:
+        return not (name in ("env", "printenv") and args)  # `env cmd` lancerait cmd
+    if name == "find":
+        return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls") for a in args)
+    if name == "sed":
+        return not any(a.startswith("-i") or a == "--in-place" for a in args) and not re.search(r"\bw\s", part)
+    allowed = READ_SUBCOMMANDS.get(name)
+    if not allowed:
+        return False
+    sub = _subcommand(args, allowed)
+    if name in ("mdadm", "smartctl", "rpm"):
+        return any(a in allowed for a in args) and not any(a.startswith("--") and a not in allowed for a in args)
+    if name == "git" and sub == "branch":
+        return not any(a in ("-d", "-D", "-m", "-M", "--delete", "--move") for a in args)
+    if name == "ip":
+        return not any(a in ("add", "del", "delete", "set", "flush", "change", "replace") for a in args)
+    if name == "systemctl" and not args:
+        return True
+    return sub in allowed
+
+
+# Options suivies d'une valeur, à sauter pour trouver la sous-commande (`kubectl -n ai get pods`).
+_VALUE_OPTIONS = frozenset({"-n", "--namespace", "--context", "--kubeconfig", "-c", "-C", "--git-dir", "--work-tree"})
+
+
+def _subcommand(args: list[str], allowed: frozenset[str]) -> str | None:
+    skip = False
+    for a in args:
+        if skip:
+            skip = False
+        elif a in allowed:
+            return a
+        elif a in _VALUE_OPTIONS:
+            skip = True
+        elif not a.startswith("-"):
+            return a
+    return None
+
+
+def _inside(path: str, cwd: str) -> bool:
+    if not path.startswith("/"):
+        return ".." not in path.split("/")
+    base = cwd.rstrip("/") + "/"
+    return path.startswith(base) and "/../" not in path
+
+
+def _flat(value: Any) -> str:
+    if isinstance(value, dict):
+        return " ".join(_flat(v) for v in value.values())
+    if isinstance(value, list):
+        return " ".join(_flat(v) for v in value)
+    return str(value)

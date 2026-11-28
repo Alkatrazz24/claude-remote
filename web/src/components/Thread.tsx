@@ -18,6 +18,15 @@ export type Item =
       decision?: "approved" | "denied";
       sessionId?: string;
     }
+  | {
+      kind: "permission";
+      seq: number;
+      approvalId: number;
+      tool: string;
+      input: string;
+      reason: string;
+      decision?: "approved" | "denied";
+    }
   | { kind: "assistant"; seq: number; text: string }
   | { kind: "tool"; seq: number; name: string; input: string; output?: string; isError?: boolean; denied?: string }
   | { kind: "error"; seq: number; text: string };
@@ -51,6 +60,7 @@ export function toItems(events: SessionEvent[]): Item[] {
   const items: Item[] = [];
   const tools = new Map<string, Extract<Item, { kind: "tool" }>>();
   const launches = new Map<number, Extract<Item, { kind: "launch" }>>();
+  const permissions = new Map<number, Extract<Item, { kind: "permission" }>>();
   let lastTool: Extract<Item, { kind: "tool" }> | null = null;
   for (const e of events) {
     const p = e.payload;
@@ -81,6 +91,24 @@ export function toItems(events: SessionEvent[]): Item[] {
           l.decision = p.decision === "approved" ? "approved" : "denied";
           l.sessionId = str(p.session_id) || undefined;
         }
+        break;
+      }
+      case "permission_request": {
+        const it: Extract<Item, { kind: "permission" }> = {
+          kind: "permission",
+          seq: e.seq,
+          approvalId: Number(p.approval_id),
+          tool: str(p.tool),
+          input: describeInput(p.input),
+          reason: str(p.reason),
+        };
+        permissions.set(it.approvalId, it);
+        items.push(it);
+        break;
+      }
+      case "permission_decision": {
+        const it = permissions.get(Number(p.approval_id));
+        if (it) it.decision = p.decision === "approved" ? "approved" : "denied";
         break;
       }
       case "result":
@@ -134,21 +162,62 @@ export function toItems(events: SessionEvent[]): Item[] {
 
 type Decide = (approvalId: number, decision: "approved" | "denied") => Promise<void>;
 
-function LaunchCard({ it, sessions, onDecide }: { it: Extract<Item, { kind: "launch" }>; sessions: Session[]; onDecide?: Decide }) {
+/** Envoie la réponse à une demande d'accord ; les boutons restent bloqués jusqu'à la décision. */
+function useAnswer(approvalId: number, onDecide?: Decide) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const launched = it.sessionId ? sessions.find((s) => s.id === it.sessionId) : undefined;
   async function answer(d: "approved" | "denied") {
     if (!onDecide) return;
     setBusy(true);
     setError(null);
     try {
-      await onDecide(it.approvalId, d);
+      await onDecide(approvalId, d);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
     }
   }
+  return { busy, error, answer };
+}
+
+function PermissionCard({ it, onDecide }: { it: Extract<Item, { kind: "permission" }>; onDecide?: Decide }) {
+  const { busy, error, answer } = useAnswer(it.approvalId, onDecide);
+  const head =
+    it.decision === "approved" ? "Autorisé par toi" : it.decision === "denied" ? "Refusé par toi" : "Claude demande ton accord";
+  const color = it.decision === "approved" ? "var(--ok)" : it.decision ? "var(--muted)" : "var(--warn)";
+  return (
+    <div
+      className={`confirm${it.decision ? " done" : ""}`}
+      data-permission={it.approvalId}
+      role={it.decision ? undefined : "group"}
+      aria-label={it.decision ? undefined : `Demande d'accord : ${it.reason}`}
+    >
+      <div className="who" style={{ color }}>
+        {head} · {it.reason}
+      </div>
+      <div className="tool">
+        <b>{toolLabel(it.tool)}</b>
+        {it.input && <span className="out">{it.input}</span>}
+      </div>
+      {!it.decision && (
+        <div className="row">
+          <button className="btn primary small" type="button" disabled={busy || !onDecide} onClick={() => void answer("approved")}>
+            Autoriser
+          </button>
+          <button className="btn small" type="button" disabled={busy || !onDecide} onClick={() => void answer("denied")}>
+            Refuser
+          </button>
+          <span className="note">rien ne s'exécute sans ta réponse</span>
+        </div>
+      )}
+      {error && <p className="formerr">{error}</p>}
+    </div>
+  );
+}
+
+function LaunchCard({ it, sessions, onDecide }: { it: Extract<Item, { kind: "launch" }>; sessions: Session[]; onDecide?: Decide }) {
+  const { busy, error, answer } = useAnswer(it.approvalId, onDecide);
+  const launched = it.sessionId ? sessions.find((s) => s.id === it.sessionId) : undefined;
   const head =
     it.decision === "approved"
       ? "Sous-session lancée avec ton accord"
@@ -261,6 +330,12 @@ export function Thread({ events, machineName, color, running, sessions = [], onD
             return (
               <div key={it.seq} {...a} style={style}>
                 <LaunchCard it={it} sessions={sessions} onDecide={onDecide} />
+              </div>
+            );
+          case "permission":
+            return (
+              <div key={it.seq} {...a} style={style}>
+                <PermissionCard it={it} onDecide={onDecide} />
               </div>
             );
           case "assistant":

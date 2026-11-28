@@ -2,18 +2,31 @@
 
 Lance et suit des sessions Claude Code sur les machines du cluster, avec ton propre abonnement Claude.
 
-**État : jalon 3.** API, base SQLite, arbre des sessions (principale, sous-sessions, forks,
+**État : jalon 5.** API, base SQLite, arbre des sessions (principale, sous-sessions, forks,
 indépendantes), flux en direct par WebSocket, un **faux Claude** pour les tests, l'**exécuteur réel**
 qui pilote Claude Code avec le Claude Agent SDK, et l'**interface web** (`../web`), servie par ce même
-serveur une fois construite.
+serveur une fois construite. L'orchestrateur propose des sous-sessions (jalon 4) et chaque outil passe
+par un **garde-fou** avec demandes d'accord (jalon 5).
 
 Les **relais** arrivent au jalon 6 : d'ici là, une session sur un relais s'arrête avec une
 erreur claire au lieu de tourner sur le nœud de contact. En démo (`--fake`), un relais `worker-1` est simulé.
 
-Pour l'instant l'exécuteur réel n'autorise que les outils de **lecture** (`Read`, `Glob`, `Grep`,
-`TodoWrite`). Bash, l'écriture de fichiers et le reste sont refusés avec une explication, jusqu'aux
-demandes d'accord et au garde-fou du jalon 5. Le refus passe par un hook `PreToolUse`, appelé avant toute
-décision de Claude Code (qui accepte seul certaines commandes Bash jugées sans risque).
+## Garde-fou et demandes d'accord
+
+Avant chaque outil, le hook `PreToolUse` demande au garde-fou (`src/claude_remote/guard.py`) :
+
+| Réponse | Quand | Exemples |
+|---|---|---|
+| passe | lecture seule | `Read`, `Grep`, `cat`, `ls`, `systemctl status`, `kubectl get` |
+| attend ton accord | tout ce qui modifie la machine | `dnf install`, `systemctl restart`, `Write`, une commande inconnue |
+| refusé sans appel | irréversible, ou identifiants Claude | `mkfs`, `wipefs`, `dd of=/dev/…`, `rm -rf /`, `~/.claude/` |
+
+Une commande Bash ne passe seule que si chacun de ses morceaux (`|`, `;`, `&&`) est connu en lecture
+seule, sans redirection vers un fichier. En mode « Accepter les modifications », les écritures dans le
+dossier de travail passent seules ; en mode « Planifier », aucune écriture. Une demande d'accord met la
+session en « attend ton accord » ; la réponse (`POST /api/approvals/{id}`) débloque ou refuse l'outil, et
+tout est noté dans la table `approvals`. Si le serveur redémarre, les demandes en attente sont refusées et
+le tour s'arrête en erreur.
 
 ## Compte Claude : abonnement uniquement
 
@@ -36,7 +49,8 @@ uv run mypy
 
 ## Essai réel (à la main, sur le nœud de contact)
 
-Consomme quelques messages courts de l'abonnement ; ne modifie rien sur la machine.
+Consomme quelques messages courts de l'abonnement ; ne modifie rien sur la machine (l'écriture demandée
+est refusée automatiquement).
 
 ```bash
 cd claude-remote/server && uv sync
@@ -44,7 +58,7 @@ uv run claude-remote smoke --cwd /root
 ```
 
 Il vérifie : un premier tour, la reprise de la même session, un fork (nouvelle session, l'origine
-intacte), et que Bash (même un simple `ls`) et l'écriture sont bien refusés.
+intacte), qu'un `ls` passe sans demande, et qu'une écriture attend un accord puis n'a pas lieu une fois refusée.
 
 ## Lancer en local (démo, faux Claude)
 

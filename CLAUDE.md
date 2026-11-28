@@ -20,5 +20,7 @@ npm run build && npm run e2e                       # Playwright contre `serve --
 - Rien n'est envoyé à Anthropic dans les tests : utiliser `FakeRunner` / `demo_runner`.
 - Le serveur refuse de démarrer si `ANTHROPIC_API_KEY` ou `ANTHROPIC_AUTH_TOKEN` est défini.
 - L'app ne lit, ne stocke ni ne transmet jamais les identifiants Claude.
-- Tout outil hors lecture est refusé par le hook `PreToolUse` jusqu'aux demandes d'accord (jalon 5).
+- Chaque outil passe par le garde-fou (`server/src/claude_remote/guard.py`) via le hook `PreToolUse` : lecture
+  libre, accord demandé pour ce qui modifie, refus sans appel pour l'irréversible. Ajouter un test à
+  `tests/test_guard.py` pour toute règle modifiée.
 - Une PR par jalon ; la personne teste et fusionne.

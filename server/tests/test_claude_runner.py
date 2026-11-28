@@ -10,8 +10,6 @@ import pytest
 from claude_agent_sdk import (
     AssistantMessage,
     ClaudeAgentOptions,
-    PermissionResultAllow,
-    PermissionResultDeny,
     ResultMessage,
     SystemMessage,
     TextBlock,
@@ -57,8 +55,9 @@ def result(sid: str = "sdk-1", error: bool = False) -> ResultMessage:
 class FakeSDK:
     """Remplace `claude_agent_sdk.query` : enregistre les options et rejoue des messages.
     Un tuple ("ask", outil, entrée) passe d'abord par le hook PreToolUse, puis par can_use_tool
-    si le hook ne refuse pas, comme le ferait Claude Code. Un tuple ("hook", outil, entrée)
-    n'appelle que le hook : c'est le cas d'un Bash que Claude Code accepterait seul."""
+    si le hook n'a pas tranché, comme le ferait Claude Code. Le hook de claude-remote tranche
+    toujours : « allow » ou « hook-deny ». Un tuple ("can", outil, entrée) n'appelle que
+    can_use_tool, comme si Claude Code demandait encore après le hook."""
 
     def __init__(self, *script: Any) -> None:
         self.script = script
@@ -71,14 +70,19 @@ class FakeSDK:
         for item in self.script:
             if isinstance(item, tuple):
                 kind, name, tool_input = item
+                assert options.can_use_tool is not None
+                if kind == "can":
+                    d = await options.can_use_tool(name, tool_input, ToolPermissionContext(tool_use_id="t1"))
+                    self.decisions.append(d.behavior)
+                    continue
                 hook = options.hooks["PreToolUse"][0].hooks[0]  # type: ignore[index]
                 out = await hook({"tool_name": name, "tool_input": tool_input}, "t1", {"signal": None})
-                if out.get("hookSpecificOutput", {}).get("permissionDecision") == "deny":
+                decision = out.get("hookSpecificOutput", {}).get("permissionDecision")
+                if decision == "deny":
                     self.decisions.append("hook-deny")
-                elif kind == "hook":
-                    self.decisions.append("auto-allow")  # Claude Code l'accepterait sans demander
+                elif decision == "allow":
+                    self.decisions.append("allow")
                 else:
-                    assert options.can_use_tool is not None
                     d = await options.can_use_tool(name, tool_input, ToolPermissionContext(tool_use_id="t1"))
                     self.decisions.append(d.behavior)
             else:
@@ -131,36 +135,54 @@ async def test_options_resume_fork_and_isolation() -> None:
     assert o is not None
     assert (o.resume, o.fork_session, str(o.cwd)) == ("sdk-1", True, "/opt/app")
     assert o.setting_sources == []  # aucune règle « allow » ni hook du disque
-    assert o.permission_mode == "default"  # acceptEdits contournerait le contrôle avant le jalon 5
+    assert o.permission_mode == "default"  # acceptEdits est appliqué par le garde-fou, pas par Claude Code
     assert o.can_use_tool is not None
     assert o.hooks is not None
     (matcher,) = o.hooks["PreToolUse"]
     assert matcher.matcher is None and matcher.on_failure == "block"  # tous les outils, échec = blocage
+    assert matcher.timeout is not None and matcher.timeout >= 3600  # une demande d'accord peut attendre
 
 
-async def test_only_read_only_tools_are_allowed() -> None:
+async def test_the_guard_decides_every_tool() -> None:
+    orch = FakeOrchestrator(answers=[True, False])
     sdk = FakeSDK(
         ("ask", "Read", {"file_path": "/etc/hosts"}),
-        ("hook", "Bash", {"command": "ls"}),  # Bash « sans risque » : seul le hook le voit
-        ("ask", "Bash", {"command": "mkfs.ext4 /dev/sdb"}),
-        ("ask", "Write", {"file_path": "/root/x", "content": "y"}),
+        ("ask", "Bash", {"command": "ls"}),  # lecture seule : passe sans demander
+        ("ask", "Bash", {"command": "mkfs.ext4 /dev/sdb"}),  # irréversible : refusé sans demander
+        ("ask", "Bash", {"command": "dnf install -y htop"}),  # demandé, autorisé
+        ("ask", "Write", {"file_path": "/root/x", "content": "y"}),  # demandé, refusé
+        ("ask", "Read", {"file_path": "/root/.claude/.credentials.json"}),  # identifiants : jamais
         result(),
     )
     rec = Recorder()
-    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False), rec)
-    assert sdk.decisions == ["allow", "hook-deny", "hook-deny", "hook-deny"]
+    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False, orch), rec)
+    assert sdk.decisions == ["allow", "allow", "hook-deny", "allow", "hook-deny", "hook-deny"]
+    assert [c for c in orch.calls if c[0] == "permission"] == [
+        ("permission", ("s1", "Bash", {"command": "dnf install -y htop"}, "installation ou mise à jour de paquets")),
+        ("permission", ("s1", "Write", {"file_path": "/root/x", "content": "y"}, "écriture du fichier /root/x")),
+    ]
     denied = [p for t, p in rec.events if t is EventType.TOOL and p.get("denied")]
-    assert [p["name"] for p in denied] == ["Bash", "Bash", "Write"]
-    assert "jalon 5" in denied[0]["reason"]
+    assert [p["name"] for p in denied] == ["Bash", "Read"]  # seuls les refus du garde-fou s'affichent ainsi
+    assert "terminal" in denied[0]["reason"]
+
+
+async def test_without_orchestrator_nothing_can_be_asked() -> None:
+    sdk = FakeSDK(("ask", "Bash", {"command": "systemctl restart nginx"}), result())
+    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False), Recorder())
+    assert sdk.decisions == ["hook-deny"]
 
 
 async def test_can_use_tool_is_a_second_barrier() -> None:
-    sdk = FakeSDK(result())
-    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False), Recorder())
-    assert sdk.options is not None and sdk.options.can_use_tool is not None
-    ctx = ToolPermissionContext(tool_use_id="t1")
-    assert isinstance(await sdk.options.can_use_tool("Edit", {}, ctx), PermissionResultDeny)
-    assert isinstance(await sdk.options.can_use_tool("Grep", {}, ctx), PermissionResultAllow)
+    orch = FakeOrchestrator(answers=[True])
+    sdk = FakeSDK(
+        ("ask", "Bash", {"command": "systemctl restart nginx"}),  # autorisé par l'utilisateur dans le hook
+        ("can", "Bash", {"command": "systemctl restart nginx"}),
+        ("can", "Edit", {"file_path": "/root/y"}),  # jamais passé par le hook
+        ("can", "Grep", {"pattern": "x"}),
+        result(),
+    )
+    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "x", None, False, orch), Recorder())
+    assert sdk.decisions == ["allow", "allow", "deny", "allow"]
 
 
 async def test_error_result_raises() -> None:
@@ -185,8 +207,13 @@ async def test_refuses_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class FakeOrchestrator:
-    def __init__(self) -> None:
+    def __init__(self, answers: list[bool] | None = None) -> None:
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.answers = list(answers or [])
+
+    async def request_permission(self, *args: Any) -> bool:
+        self.calls.append(("permission", args))
+        return self.answers.pop(0) if self.answers else False
 
     async def propose_subsession(self, *args: Any) -> str:
         self.calls.append(("propose", args))

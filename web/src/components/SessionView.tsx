@@ -116,9 +116,6 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
             {events?.length === 0 && s.kind === "fork" && (
               <p className="note">Écris ci-dessous pour poursuivre cette branche.</p>
             )}
-            {s.status === "waiting_approval" && (
-              <p className="note">Une commande attend ton accord (les cartes d'accord arrivent au jalon 5).</p>
-            )}
             <div ref={bottom} />
           </div>
           <form

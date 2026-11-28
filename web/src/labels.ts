@@ -21,7 +21,7 @@ export const STATUS: Record<SessionStatus, { label: string; cls: string }> = {
 export const MODE: Record<PermissionMode, string> = {
   default: "Demander avant d'agir",
   plan: "Planifier seulement",
-  acceptEdits: "Accepter les modifications de fichiers",
+  acceptEdits: "Accepter les modifications dans le dossier de travail",
 };
 
 export const ROLE: Record<Machine["role"], string> = {
