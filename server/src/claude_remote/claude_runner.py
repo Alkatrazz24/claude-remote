@@ -216,7 +216,10 @@ def plugin_skills(dossier: Path) -> Iterator[Path | None]:
         (racine / ".claude-plugin").mkdir()
         manifeste = {"name": "atelier", "description": "Skills de cette machine (~/.claude/skills)."}
         (racine / ".claude-plugin" / "plugin.json").write_text(json.dumps(manifeste))
-        (racine / "skills").symlink_to(dossier.resolve(), target_is_directory=True)
+        try:
+            (racine / "skills").symlink_to(dossier.resolve(), target_is_directory=True)
+        except OSError:  # Windows refuse les liens sans droit d'administration (WinError 1314) : une copie
+            shutil.copytree(dossier, racine / "skills")
         yield racine
     finally:
         shutil.rmtree(racine, ignore_errors=True)
