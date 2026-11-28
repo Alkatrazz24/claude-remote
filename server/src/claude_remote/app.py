@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from . import __version__
-from .acces import Acces, AccesError, poser_cle, rebond, terminal, verifier
+from .acces import Acces, AccesError, commande_installation, executer, poser_cle, rebond, terminal, verifier
 from .manager import SessionError, SessionManager
 from .models import (
     Approval,
@@ -192,6 +192,54 @@ def create_app(
         finally:
             manager.bus.unsubscribe(queue)
 
+    def _refus_ssh(t: str | None, machine_id: str) -> tuple[int, str] | None:
+        """Pourquoi un canal SSH vers cette machine est refusé, ou None."""
+        m = store.get_machine(machine_id)
+        if not check(t):
+            return (4401, "mot de passe manquant ou incorrect")
+        if m is None:
+            return (4404, f"machine inconnue : {machine_id}")
+        if m.role is MachineRole.CONTACT:
+            return (4409, "le nœud de contact n'est pas joint par SSH")
+        if acces is None:
+            return (4503, "accès SSH non configuré sur ce serveur")
+        return None
+
+    @app.websocket("/ws/installer/{machine_id}")
+    async def installer_ssh(
+        ws: WebSocket,
+        machine_id: str,
+        t: Annotated[str | None, Query()] = None,
+        conteneur: bool = False,
+        dossier: Annotated[str | None, Query(max_length=200)] = None,
+    ) -> None:
+        """Installe claude-remote sur la machine (mode relais, sur l'hôte ou en conteneur), sans interaction :
+        root, ou sudo sans mot de passe. La sortie arrive en texte ; la fin ferme le canal (1000 si réussi,
+        4500 et le code de sortie sinon, 4502 si la machine est injoignable)."""
+        await ws.accept()
+        refus = _refus_ssh(t, machine_id)
+        m = store.get_machine(machine_id)
+        if refus is not None or m is None or acces is None:
+            code, motif = refus or (4500, "erreur")
+            await ws.close(code=code, reason=motif)
+            return
+        try:
+            commande = commande_installation(conteneur, dossier or None)
+            async with executer(m, rebond(m, store.get_machine), acces.cle, commande, acces.known_hosts) as proc:
+                with contextlib.suppress(WebSocketDisconnect, OSError, asyncssh.Error):
+                    while data := await proc.stdout.read(4096):
+                        await ws.send_text(data)
+                    await proc.wait()
+                statut = proc.exit_status
+        except AccesError as exc:
+            await ws.close(code=4502, reason=str(exc).encode()[:120].decode(errors="ignore"))
+            return
+        with contextlib.suppress(RuntimeError):
+            if statut == 0:
+                await ws.close(code=1000, reason="installé")
+            else:
+                await ws.close(code=4500, reason=f"l'installation a échoué (code {statut})")
+
     @app.websocket("/ws/terminal/{machine_id}")
     async def terminal_ssh(
         ws: WebSocket,
@@ -204,16 +252,8 @@ def create_app(
         Le navigateur envoie `{"type": "input", "data": …}` ou `{"type": "resize", "cols": …, "rows": …}` ;
         il reçoit la sortie du terminal en texte. Une erreur ferme le canal avec un code 4xxx et son motif."""
         await ws.accept()  # accepté d'abord, pour que le motif d'un refus arrive au navigateur
+        refus = _refus_ssh(t, machine_id)
         m = store.get_machine(machine_id)
-        refus: tuple[int, str] | None = None
-        if not check(t):
-            refus = (4401, "mot de passe manquant ou incorrect")
-        elif m is None:
-            refus = (4404, f"machine inconnue : {machine_id}")
-        elif m.role is MachineRole.CONTACT:
-            refus = (4409, "le terminal de secours sert aux machines jointes par SSH")
-        elif acces is None:
-            refus = (4503, "accès SSH non configuré sur ce serveur")
         if refus is not None or m is None or acces is None:
             code, motif = refus or (4500, "erreur")
             await ws.close(code=code, reason=motif)

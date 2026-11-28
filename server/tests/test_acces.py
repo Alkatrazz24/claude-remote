@@ -306,3 +306,60 @@ async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path
             assert ws.close_code == code, chemin
     finally:
         fond.stop()
+
+
+def test_commande_installation() -> None:
+    from claude_remote.acces import commande_installation
+
+    c = commande_installation()
+    assert c.endswith("| $s bash -s -- --relais") and 's="sudo -n"' in c
+    assert commande_installation(dossier="/srv/claude remote".replace(" ", "-")).endswith(
+        "--relais --dossier /srv/claude-remote"
+    )
+    assert commande_installation(conteneur=True, dossier="/srv/x").endswith("--relais --conteneur")
+    for mauvais in ("relatif", "/a/../etc", "/a;rm -rf /", "/a b", "/$(id)"):
+        with pytest.raises(AccesError, match="dossier"):
+            commande_installation(dossier=mauvais)
+
+
+async def test_installation_par_le_navigateur(
+    sshd: tuple[int, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import claude_remote.app as app_module
+
+    port, maison = sshd
+    cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    s01 = Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    store.add_machine(s01)
+    await poser_cle(s01, None, MOT_DE_PASSE, cle, known)
+    vues: list[tuple[bool, str | None]] = []
+
+    def fausse(conteneur: bool = False, dossier: str | None = None) -> str:
+        vues.append((conteneur, dossier))
+        return 'echo installation dans $HOME; echo erreur >&2; test -z "$ECHEC"' if dossier != "/echec" else "exit 3"
+
+    monkeypatch.setattr(app_module, "commande_installation", fausse)
+    acces = Acces(ssh=["ssh"], cle=cle, known_hosts=known)
+    fond = Fond(create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces))
+    base = fond.url.replace("http", "ws") + "/ws/installer"
+    try:
+        async with ws_connect(f"{base}/s01?dossier=/srv/cr") as ws:
+            vu = await _lire_jusqu_a(ws, "erreur")
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert f"installation dans {maison}" in vu and ws.close_code == 1000
+        async with ws_connect(f"{base}/s01?dossier=/echec") as ws:
+            with pytest.raises(ConnectionClosed):
+                while True:
+                    await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 4500 and ws.close_reason == "l'installation a échoué (code 3)"
+        assert vues == [(False, "/srv/cr"), (False, "/echec")]
+        async with ws_connect(f"{base}/poste") as ws:
+            with pytest.raises(ConnectionClosed):
+                await asyncio.wait_for(ws.recv(), 5)
+        assert ws.close_code == 4409
+    finally:
+        fond.stop()

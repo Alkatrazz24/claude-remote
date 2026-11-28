@@ -1,8 +1,8 @@
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "../api";
 import type { Machine } from "../types";
-import { MachinesView, machineOrder } from "./MachinesView";
+import { MachinesView, clusterGroups, machineOrder } from "./MachinesView";
 
 const poste: Machine = { id: "poste", name: "poste", role: "contact", ssh_target: null, claude_code_version: "2.1.400" };
 const s01: Machine = { id: "s01", name: "s01", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: null };
@@ -68,4 +68,53 @@ test("ajouter un nœud rattaché à son serveur, puis poser la clé et voir le t
     "href",
     "#/terminal/gpu-1/installer-conteneur",
   );
+});
+
+test("les machines regroupées par cluster", () => {
+  const seul: Machine = { id: "vm", name: "vm", role: "relay", ssh_target: "root@vm", claude_code_version: null };
+  const g = clusterGroups([s02, gpu, seul, s01, poste]);
+  expect(g.map((x) => [x.titre, x.machines.map((m) => m.machine.id)])).toEqual([
+    ["Ton poste", ["poste"]],
+    ["Cluster s02", ["s02"]],
+    ["Cluster s01", ["s01", "gpu-1"]],
+    ["Hors cluster", ["vm"]],
+  ]);
+});
+
+class FauxWS {
+  static tous: FauxWS[] = [];
+  onmessage: ((e: { data: string }) => void) | null = null;
+  onclose: ((e: { code: number; reason: string }) => void) | null = null;
+  constructor(public url: string) {
+    FauxWS.tous.push(this);
+  }
+  close() {}
+}
+
+test("installer tout un cluster d'un coup, dans le répertoire choisi", async () => {
+  const user = userEvent.setup();
+  FauxWS.tous = [];
+  vi.stubGlobal("WebSocket", FauxWS);
+  vi.spyOn(api, "machines").mockResolvedValue([poste, s01, gpu]);
+  vi.spyOn(api, "testMachine").mockResolvedValue({ ok: true, claude_remote: "claude-remote 0.1.0", claude_code: "2.1.400", erreur: null });
+  render(<MachinesView machines={[poste, s01, gpu, s02]} sessions={[]} onChanged={vi.fn()} />);
+
+  await user.click(screen.getByRole("checkbox", { name: "Tout sélectionner dans Cluster s01" }));
+  expect(screen.getByRole("checkbox", { name: "Sélectionner gpu-1" })).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Sélectionner s02" })).not.toBeChecked();
+  const bulk = screen.getByRole("form", { name: "Installation groupée" });
+  const dir = within(bulk).getByLabelText("Répertoire");
+  await user.clear(dir);
+  await user.type(dir, "/srv/claude-remote");
+  await user.click(within(bulk).getByRole("button", { name: "Installer sur 2" }));
+
+  expect(FauxWS.tous.map((w) => new URL(w.url).pathname)).toEqual(["/ws/installer/s01", "/ws/installer/gpu-1"]);
+  expect(new URL(FauxWS.tous[0]!.url).searchParams.get("dossier")).toBe("/srv/claude-remote");
+  act(() => FauxWS.tous[0]!.onmessage!({ data: "== Prérequis\n" }));
+  expect(screen.getByLabelText("Installation sur s01")).toHaveTextContent("== Prérequis");
+  act(() => FauxWS.tous[0]!.onclose!({ code: 1000, reason: "installé" }));
+  act(() => FauxWS.tous[1]!.onclose!({ code: 4500, reason: "l'installation a échoué (code 1)" }));
+  expect(await screen.findByText(/installé · joignable/)).toBeInTheDocument();
+  expect(screen.getByText("l'installation a échoué (code 1)")).toBeInTheDocument();
+  vi.unstubAllGlobals();
 });

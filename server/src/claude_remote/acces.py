@@ -15,6 +15,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+import re
+import shlex
 from collections.abc import AsyncIterator, Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -30,6 +32,25 @@ POSE_CLE = (
     "umask 077; mkdir -p ~/.ssh && k=$(cat) && touch ~/.ssh/authorized_keys && "
     '(grep -qxF "$k" ~/.ssh/authorized_keys || printf \'%s\\n\' "$k" >> ~/.ssh/authorized_keys)'
 )
+# Installation de claude-remote en mode relais, par le script publié du dépôt ; sudo sans mot de passe si besoin.
+SCRIPT_INSTALLATION = "https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh"
+DOSSIER = r"^/[A-Za-z0-9._/-]{0,200}$"
+
+
+def commande_installation(conteneur: bool = False, dossier: str | None = None) -> str:
+    """La commande lancée sur la machine. `dossier` : où cloner claude-remote (sur l'hôte seulement)."""
+    if dossier is not None and (not re.fullmatch(DOSSIER, dossier) or ".." in dossier.split("/")):
+        raise AccesError(f"dossier d'installation invalide : {dossier}")
+    options = ["--relais"]
+    if conteneur:
+        options.append("--conteneur")
+    elif dossier:
+        options += ["--dossier", shlex.quote(dossier)]
+    return (
+        f's=; [ "$(id -u)" = 0 ] || s="sudo -n"; curl -fsSL {SCRIPT_INSTALLATION} | $s bash -s -- {" ".join(options)}'
+    )
+
+
 # Versions de claude-remote et de Claude Code sur la machine ; « absent » si l'un manque.
 VERSIONS = "claude-remote --version 2>/dev/null || echo absent; claude --version 2>/dev/null || echo absent"
 
@@ -237,5 +258,21 @@ async def terminal(
                 proc = await conn.create_process(
                     term_type="xterm-256color", term_size=taille, stderr=asyncssh.STDOUT, encoding="utf-8"
                 )
+        pile.callback(proc.close)
+        yield proc
+
+
+@contextlib.asynccontextmanager
+async def executer(
+    machine: Machine, via: str | None, cle: Path, commande: str, known_hosts: Path | None = None, secondes: float = 20
+) -> AsyncIterator[asyncssh.SSHClientProcess[str]]:
+    """Lance une commande sur la machine (sans terminal), avec la clé de l'app ; sortie d'erreur mêlée à la sortie."""
+    async with contextlib.AsyncExitStack() as pile:
+        with _erreurs("clé de l'app refusée : pose d'abord la clé sur cette machine"):
+            async with asyncio.timeout(secondes):
+                auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
+                conn = await pile.enter_async_context(_connecter(machine, via, cle, known_hosts, **auth))
+                proc = await conn.create_process(commande, stderr=asyncssh.STDOUT, encoding="utf-8")
+                proc.stdin.write_eof()  # rien à lire : la commande ne doit pas attendre l'entrée
         pile.callback(proc.close)
         yield proc
