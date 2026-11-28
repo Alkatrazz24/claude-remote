@@ -22,6 +22,7 @@ from .acces import (
     Acces,
     AccesError,
     CanalSsh,
+    cle_publique,
     commande_installation,
     consigne_atelier,
     dossier_personnel,
@@ -183,6 +184,11 @@ def create_app(
             # (et cache le bouton Installer), même quand Claude Code était installé avant.
             store.set_machine_seen(m.id, r.claude_code if r.claude_remote else None, r.claude_connecte)
         return r
+
+    @app.get("/api/cle", dependencies=api)
+    async def get_cle() -> dict[str, str]:
+        """La clé publique SSH de l'app, à ajouter soi-même dans ~/.ssh/authorized_keys d'une machine."""
+        return {"publique": cle_publique(_acces().cle)}
 
     @app.post("/api/machines/{machine_id}/cle", status_code=204, dependencies=api)
     async def install_key(machine_id: str, data: KeyInstall) -> None:

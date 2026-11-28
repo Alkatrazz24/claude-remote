@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api, installerUrl } from "../api";
 import { claudeState, machineColor, machineType } from "../labels";
-import { ACTIVE, type Machine, type MachineCheck, type MachineKind, type Session } from "../types";
+import { ACTIVE, type Machine, type MachineCheck, type Session } from "../types";
+import { AjoutMachine } from "./AjoutMachine";
 import { MachineTag } from "./bits";
 
 interface Props {
@@ -104,11 +105,6 @@ function ClaudeCell({ m, check }: { m: Machine; check?: MachineCheck }) {
 
 export function MachinesView({ machines, sessions, onChanged }: Props) {
   const [adding, setAdding] = useState(false);
-  const [kind, setKind] = useState<MachineKind>("serveur");
-  const [name, setName] = useState("");
-  const [target, setTarget] = useState("");
-  const [parent, setParent] = useState("");
-  const [formError, setFormError] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, Note>>({});
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [keyFor, setKeyFor] = useState<string | null>(null);
@@ -119,7 +115,6 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
   const [logs, setLogs] = useState<Record<string, string>>({});
   const [checks, setChecks] = useState<Record<string, MachineCheck>>({});
 
-  const serveurs = machines.filter((m) => m.kind === "serveur");
   const note = (id: string, n: Note) => setNotes((x) => ({ ...x, [id]: n }));
   const reload = async () => onChanged(await api.machines());
 
@@ -145,24 +140,6 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
       note(id, { ok: false, text: (e as Error).message });
     } finally {
       setBusy((b) => ({ ...b, [id]: false }));
-    }
-  }
-
-  async function add(e: FormEvent) {
-    e.preventDefault();
-    const id = name.trim().toLowerCase();
-    if (!id || !target.trim()) return setFormError("Indique un nom et l'accès SSH (utilisateur@hôte).");
-    if (kind === "noeud" && !parent) return setFormError("Choisis le serveur de ce nœud.");
-    try {
-      await api.addMachine({ id, name: id, kind, ssh_target: target.trim(), parent_id: kind === "noeud" ? parent : null });
-      setFormError(null);
-      setName("");
-      setTarget("");
-      setAdding(false);
-      await reload();
-      setKeyFor(id); // étape suivante : poser la clé
-    } catch (err) {
-      setFormError((err as Error).message);
     }
   }
 
@@ -232,49 +209,7 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
         </div>
       </div>
       <div className="pad">
-        {adding && (
-          <form className="addm" onSubmit={(e) => void add(e)} aria-label="Ajouter une machine">
-            <fieldset className="seg">
-              <legend>Type</legend>
-              <label>
-                <input type="radio" name="kind" checked={kind === "serveur"} onChange={() => setKind("serveur")} /> Serveur
-              </label>
-              <label>
-                <input type="radio" name="kind" checked={kind === "noeud"} onChange={() => setKind("noeud")} /> Nœud
-              </label>
-            </fieldset>
-            <label>
-              Nom
-              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="s01" pattern="[a-zA-Z0-9][a-zA-Z0-9-]*" />
-            </label>
-            <label>
-              Accès SSH
-              <input value={target} onChange={(e) => setTarget(e.target.value)} placeholder="root@10.0.0.1" className="mono" />
-            </label>
-            {kind === "noeud" && (
-              <label>
-                Serveur
-                <select value={parent} onChange={(e) => setParent(e.target.value)}>
-                  <option value="">Choisir…</option>
-                  {serveurs.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            <p className="note">
-              {kind === "serveur"
-                ? "Un serveur porte la configuration de son cluster et sert de passage vers ses nœuds."
-                : "Un nœud se joint en passant par son serveur : pose d'abord la clé sur le serveur."}
-            </p>
-            {formError && <p className="formerr">{formError}</p>}
-            <button className="btn primary" type="submit">
-              Ajouter
-            </button>
-          </form>
-        )}
+        {adding && <AjoutMachine machines={machines} onChanged={reload} onClose={() => setAdding(false)} />}
 
         {selection.size > 0 && (
           <form className="addm bulk" onSubmit={(e) => void installSelection(e)} aria-label="Installation groupée">

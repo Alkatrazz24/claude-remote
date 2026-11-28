@@ -91,6 +91,8 @@ export const api = {
   addMachine: (data: MachineCreate) => call<Machine>("POST", "/api/machines", data),
   deleteMachine: (id: string) => call<void>("DELETE", `/api/machines/${id}`),
   testMachine: (id: string) => call<MachineCheck>("POST", `/api/machines/${id}/test`),
+  // Clé publique SSH de l'app, à poser soi-même sur une machine.
+  cle: () => call<{ publique: string }>("GET", "/api/cle"),
   installKey: (id: string, password: string) => call<void>("POST", `/api/machines/${id}/cle`, { password }),
   sessions: () => call<Session[]>("GET", "/api/sessions"),
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),

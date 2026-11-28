@@ -24,35 +24,56 @@ test("le nœud de contact d'abord, puis chaque serveur suivi de ses nœuds", () 
   expect(order).toEqual(["poste:0", "s02:0", "s01:0", "gpu-1:1"]);
 });
 
-test("ajouter un nœud rattaché à son serveur, puis poser la clé et voir le test", async () => {
-  const machines = [poste, s01];
+test("ajouter un nœud en étapes : la machine, la clé, la vérification", async () => {
   const onChanged = vi.fn();
   const add = vi.spyOn(api, "addMachine").mockResolvedValue(gpu);
   vi.spyOn(api, "machines").mockResolvedValue([poste, s01, gpu]);
+  vi.spyOn(api, "cle").mockResolvedValue({ publique: "ssh-ed25519 AAAA claude-remote" });
   const key = vi.spyOn(api, "installKey").mockResolvedValue(undefined);
-  vi.spyOn(api, "testMachine").mockResolvedValue({
+  const test = vi.spyOn(api, "testMachine").mockResolvedValue({
     ok: true,
     claude_remote: "claude-remote 0.1.0",
     claude_code: "2.1.400",
+    claude_connecte: false,
     erreur: null,
   });
-  const { rerender } = render(<MachinesView machines={machines} sessions={[]} onChanged={onChanged} />);
+  render(<MachinesView machines={[poste, s01]} sessions={[]} onChanged={onChanged} />);
 
   await userEvent.click(screen.getByRole("button", { name: "Ajouter une machine" }));
-  const form = screen.getByRole("form", { name: "Ajouter une machine" });
-  await userEvent.click(within(form).getByLabelText("Nœud"));
-  await userEvent.type(within(form).getByLabelText("Nom"), "gpu-1");
-  await userEvent.type(within(form).getByLabelText("Accès SSH"), "root@10.0.0.61");
-  await userEvent.click(within(form).getByRole("button", { name: "Ajouter" }));
+  const etape1 = screen.getByRole("form", { name: "La machine" });
+  await userEvent.click(within(etape1).getByLabelText("Nœud"));
+  await userEvent.type(within(etape1).getByLabelText("Nom"), "gpu-1");
+  await userEvent.type(within(etape1).getByLabelText("Accès SSH"), "root@10.0.0.61");
+  await userEvent.click(within(etape1).getByRole("button", { name: "Continuer" }));
   expect(await screen.findByText("Choisis le serveur de ce nœud.")).toBeInTheDocument();
-  await userEvent.selectOptions(within(form).getByRole("combobox", { name: "Serveur" }), "s01");
-  await userEvent.click(within(form).getByRole("button", { name: "Ajouter" }));
+  await userEvent.selectOptions(within(etape1).getByRole("combobox", { name: "Serveur" }), "s01");
+  await userEvent.click(within(etape1).getByRole("button", { name: "Continuer" }));
   expect(add).toHaveBeenCalledWith({ id: "gpu-1", name: "gpu-1", kind: "noeud", ssh_target: "root@10.0.0.61", parent_id: "s01" });
   expect(onChanged).toHaveBeenCalledWith([poste, s01, gpu]);
 
-  // La liste revient avec le nœud, sous son serveur ; la pose de clé s'ouvre sur lui.
-  rerender(<MachinesView machines={[poste, s01, gpu]} sessions={[]} onChanged={onChanged} />);
+  // Étape 2 : la clé de l'app à copier, ou un mot de passe à usage unique.
+  const etape2 = await screen.findByRole("form", { name: "La clé SSH" });
+  expect(await within(etape2).findByText("ssh-ed25519 AAAA claude-remote")).toBeInTheDocument();
+  await userEvent.type(within(etape2).getByLabelText("Mot de passe SSH (facultatif)"), "secret");
+  await userEvent.click(within(etape2).getByRole("button", { name: "Poser la clé et vérifier" }));
+  expect(key).toHaveBeenCalledWith("gpu-1", "secret");
+  expect(test).toHaveBeenCalledWith("gpu-1");
+
+  // Étape 3 : chaque point vérifié ; Claude Code est là mais pas connecté.
+  const points = await screen.findByRole("list", { name: "Vérification" });
+  expect(points).toHaveTextContent("claude-remote 0.1.0");
+  expect(points).toHaveTextContent("installé mais pas connecté");
+  expect(screen.getByRole("link", { name: "Se connecter à Claude Code" })).toHaveAttribute("href", "#/terminal/gpu-1/connexion");
+});
+
+test("sur la ligne d'une machine : poser la clé, terminal, installer", async () => {
+  const onChanged = vi.fn();
+  vi.spyOn(api, "machines").mockResolvedValue([poste, s01, gpu]);
+  const key = vi.spyOn(api, "installKey").mockResolvedValue(undefined);
+  vi.spyOn(api, "testMachine").mockResolvedValue({ ok: true, claude_remote: "claude-remote 0.1.0", claude_code: "2.1.400", erreur: null });
+  render(<MachinesView machines={[poste, s01, gpu]} sessions={[]} onChanged={onChanged} />);
   expect(screen.getByText("via s01")).toBeInTheDocument();
+  await userEvent.click(screen.getAllByRole("button", { name: "Poser la clé" })[1] as HTMLElement);
   await userEvent.type(screen.getByLabelText(/Mot de passe SSH de/), "secret");
   const keyForm = screen.getByLabelText(/Mot de passe SSH de/).closest("form") as HTMLFormElement;
   await userEvent.click(within(keyForm).getByRole("button", { name: "Poser la clé" }));
