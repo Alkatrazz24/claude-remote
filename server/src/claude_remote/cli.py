@@ -6,7 +6,7 @@ import argparse
 import asyncio
 import os
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from .manager import SessionManager
@@ -45,40 +45,53 @@ class NoSSH:
         raise RunnerError(f"la machine {req.session.machine_id} est un relais sans accès SSH (ssh_target vide)")
 
 
-def _runner_for(fake: bool, relay_command: str = "claude-remote relay") -> Callable[[Machine], Runner]:
+def _runner_for(
+    fake: bool, relay_command: str = "claude-remote relay", ssh: Sequence[str] = ("ssh",)
+) -> Callable[[Machine], Runner]:
     """Nœud de contact : l'exécuteur local. Relais : un canal SSH par machine, ouvert au premier tour.
     En démo, tout tourne sur le faux Claude local."""
     local = _runner(fake)
-    relays: dict[tuple[str, str], RelayRunner] = {}
+    relays: dict[tuple[str, str, str | None], RelayRunner] = {}
 
     def pick(machine: Machine) -> Runner:
         if fake or machine.role is MachineRole.CONTACT:
             return local
         if not machine.ssh_target:
             return NoSSH()
-        key = (machine.id, machine.ssh_target)
+        key = (machine.id, machine.ssh_target, machine.ssh_via)
         if key not in relays:
-            relays[key] = RelayRunner(ssh_connect(machine.ssh_target, relay_command), machine.id)
+            connect = ssh_connect(machine.ssh_target, relay_command, machine.ssh_via, ssh)
+            relays[key] = RelayRunner(connect, machine.id)
         return relays[key]
 
     return pick
 
 
 def _declare_relay(store: Store, spec: str) -> bool:
-    """`--relay id=cible` : ajoute le relais, ou met à jour sa cible SSH s'il existe déjà."""
-    machine_id, _, target = spec.partition("=")
+    """`--relay id=cible` ou `--relay id=cible,via=rebond` : ajoute le relais, ou met à jour sa cible et
+    son rebond SSH s'il existe déjà."""
+    machine_id, _, rest = spec.partition("=")
+    target, _, via_part = rest.partition(",")
     machine_id, target = machine_id.strip(), target.strip()
+    via: str | None = None
+    if via_part:
+        key, _, value = via_part.partition("=")
+        if key.strip() != "via" or not value.strip():
+            return False
+        via = value.strip()
     try:
-        MachineCreate(id=machine_id, name=machine_id, ssh_target=target)
+        MachineCreate(id=machine_id, name=machine_id, ssh_target=target, ssh_via=via)
     except ValueError:
         return False
     if not target:
         return False
     existing = store.get_machine(machine_id)
     if existing is None:
-        store.add_machine(Machine(id=machine_id, name=machine_id, role=MachineRole.RELAY, ssh_target=target))
-    elif existing.role is MachineRole.RELAY and existing.ssh_target != target:
-        store.set_ssh_target(machine_id, target)
+        store.add_machine(
+            Machine(id=machine_id, name=machine_id, role=MachineRole.RELAY, ssh_target=target, ssh_via=via)
+        )
+    elif existing.role is MachineRole.RELAY and (existing.ssh_target, existing.ssh_via) != (target, via):
+        store.set_ssh_target(machine_id, target, via)
     return existing is None or existing.role is MachineRole.RELAY
 
 
@@ -113,8 +126,14 @@ def main(argv: list[str] | None = None) -> int:
         "--relay",
         action="append",
         default=[],
-        metavar="ID=CIBLE_SSH",
-        help="déclarer un relais au démarrage, ex. worker-1=root@10.0.0.2 (répétable)",
+        metavar="ID=CIBLE_SSH[,via=REBOND]",
+        help="déclarer un relais au démarrage, ex. worker-1=root@10.0.0.2, ou un nœud joint en rebond par "
+        "son serveur : gpu-1=root@10.0.0.61,via=root@10.0.0.1 (répétable)",
+    )
+    serve.add_argument(
+        "--ssh",
+        default=os.environ.get("CLAUDE_REMOTE_SSH", "ssh"),
+        help='commande ssh vers les relais, ex. "ssh -i ~/.ssh/ma_cle"',
     )
     serve.add_argument(
         "--relay-command",
@@ -172,11 +191,13 @@ def _serve(args: argparse.Namespace) -> int:
         store.add_machine(Machine(id=args.contact, name=args.contact, role=MachineRole.CONTACT))
     for spec in args.relay:
         if not _declare_relay(store, spec):
-            print(f"--relay {spec!r} : attendu ID=CIBLE_SSH, ex. worker-1=root@10.0.0.2", file=sys.stderr)
+            print(f"--relay {spec!r} : attendu ID=CIBLE_SSH[,via=REBOND], ex. worker-1=root@10.0.0.2", file=sys.stderr)
             return 2
     if args.fake and store.get_machine("worker-1") is None:  # démo : un relais pour voir deux machines
         store.add_machine(Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@worker-1"))
-    manager = SessionManager(store, _runner_for(args.fake, args.relay_command))
+    from .client import commande_ssh
+
+    manager = SessionManager(store, _runner_for(args.fake, args.relay_command, commande_ssh(args.ssh)))
     manager.recover()
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")

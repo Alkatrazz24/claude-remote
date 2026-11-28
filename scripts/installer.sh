@@ -58,6 +58,7 @@ if [ "$desinstaller" = 1 ]; then
   etape "Désinstallation du service"
   systemctl disable --now claude-remote 2>/dev/null || true
   rm -f /etc/systemd/system/claude-remote.service
+  [ -L /usr/local/bin/claude-remote ] && rm -f /usr/local/bin/claude-remote
   systemctl daemon-reload
   info "Service retiré. Restent : $dossier (code), $donnees (base), $config (réglages)."
   exit 0
@@ -161,7 +162,9 @@ export npm_config_cache="$dossier/.cache/npm" npm_config_update_notifier=false
 info "interface construite"
 (cd "$dossier/server" && reessayer uv sync --locked --no-dev --quiet) || stop "installation du serveur impossible"
 "$dossier/server/.venv/bin/claude-remote" --help >/dev/null || stop "la commande claude-remote ne se lance pas"
-info "serveur installé"
+# Dans le PATH, pour qu'un nœud de contact puisse lancer `ssh <cette machine> claude-remote relay`.
+ln -sf "$dossier/server/.venv/bin/claude-remote" /usr/local/bin/claude-remote
+info "serveur installé (commande claude-remote dans /usr/local/bin)"
 
 if [ "$service" = 0 ]; then
   etape "Terminé (sans service)"

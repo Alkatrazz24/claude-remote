@@ -37,7 +37,10 @@ export function MachinesView({ machines, sessions }: { machines: Machine[]; sess
                       {ROLE[m.role]}
                       {m.role === "contact" ? " · orchestrateur" : " · piloté par SSH"}
                     </td>
-                    <td className="mono">{m.ssh_target ?? "local"}</td>
+                    <td className="mono">
+                      {m.ssh_target ?? "local"}
+                      {m.ssh_via && <span className="note"> via {m.ssh_via}</span>}
+                    </td>
                     <td className="mono">{m.claude_code_version ?? "—"}</td>
                     <td>
                       {all.length} ({active} active{active > 1 ? "s" : ""})
