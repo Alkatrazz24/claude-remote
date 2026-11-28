@@ -327,3 +327,9 @@ a.btn.primary { color: var(--panel) }
 .checks .ic { width: 18px; text-align: center; font-weight: 600 }
 .checks li.ok .ic { color: var(--ok) } .checks li.err .ic { color: var(--crit) }
 .checks small { color: var(--muted); margin-left: 4px }
+
+ul.cles { list-style: none; padding: 0; margin: 0 0 12px; display: flex; flex-direction: column; gap: 6px }
+ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px }
+.deployer { margin-top: 8px; display: flex; flex-direction: column; gap: 8px }
+.ckl { display: flex; flex-wrap: wrap; gap: 6px 14px }
+.ckl label { display: flex; align-items: center; gap: 6px }

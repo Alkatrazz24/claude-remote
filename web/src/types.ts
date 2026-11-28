@@ -243,3 +243,24 @@ export interface AgentCommun {
   contenu: string;
   variantes: Variante[];
 }
+
+/** Une clé publique gardée par l'app (jamais de clé privée). */
+export interface CleSsh {
+  nom: string;
+  publique: string;
+  empreinte: string;
+  maj?: string | null;
+}
+
+export interface Cles {
+  app: { publique: string; empreinte: string };
+  banque: CleSsh[];
+}
+
+/** Une ligne de ~/.ssh/authorized_keys d'une machine. `nom` : « app », une clé de la banque, ou null si inconnue. */
+export interface CleMachine {
+  empreinte: string;
+  type: string;
+  commentaire: string;
+  nom: string | null;
+}

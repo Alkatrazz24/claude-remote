@@ -22,15 +22,19 @@ from websockets.exceptions import ConnectionClosed
 from claude_remote.acces import (
     Acces,
     AccesError,
+    ajouter_cle,
     analyser_services,
     chemin_atelier,
     cle_app,
     cle_publique,
     consigne_atelier,
     decouper,
+    empreinte,
+    lire_cles,
     poser_cle,
     poser_cle_par_rebond,
     rebond,
+    retirer_cle,
     ssh_app,
     terminal,
     verifier,
@@ -237,6 +241,32 @@ async def test_poser_la_cle_par_le_serveur(sshd: tuple[int, Path], tmp_path: Pat
     # Le serveur ne joint pas le nœud avec ses clés : on demande le mot de passe.
     with pytest.raises(AccesError, match="donne le mot de passe du nœud"):
         await poser_cle_par_rebond(noeud.model_copy(update={"ssh_target": "root@10.0.0.99"}), serveur, cle, known)
+
+
+async def test_cles_d_une_machine(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    """Lire, ajouter et retirer des clés de authorized_keys ; la clé de l'app ne se retire pas."""
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    known = tmp_path / "known_hosts"
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    await poser_cle(m, None, MOT_DE_PASSE, cle, known)
+    autre = (
+        asyncssh.generate_private_key("ssh-ed25519", comment="ali@poste").export_public_key("openssh").decode().strip()
+    )
+
+    await ajouter_cle(m, None, cle, autre, known)
+    await ajouter_cle(m, None, cle, autre, known)  # relancée : pas de doublon
+    assert await lire_cles(m, None, cle, known) == [cle_publique(cle), autre]
+    assert empreinte(autre).startswith("SHA256:")
+
+    # Ajoutée à la main avec des options : retirée quand même (le corps de la clé suffit).
+    autorisees = maison / ".ssh" / "authorized_keys"
+    autorisees.write_text(autorisees.read_text() + f'# un commentaire\nfrom="10.0.0.1" {autre}\n')
+    await retirer_cle(m, None, cle, autre, known)
+    assert await lire_cles(m, None, cle, known) == [cle_publique(cle)]
+
+    with pytest.raises(AccesError, match="perdrait l'accès"):
+        await retirer_cle(m, None, cle, cle_publique(cle), known)
 
 
 async def test_poser_la_cle_machine_injoignable(tmp_path: Path) -> None:
@@ -614,3 +644,35 @@ async def test_services_par_ssh(sshd: tuple[int, Path], tmp_path: Path) -> None:
         assert (await c.get("/api/machines/poste/services")).status_code == 409
         store.add_machine(Machine(id="s02", name="s02", role=MachineRole.RELAY, ssh_target="root@127.0.0.1:1"))
         assert (await c.get("/api/machines/s02/services")).status_code == 502
+
+
+async def test_api_cles(api: tuple[httpx.AsyncClient, Store]) -> None:
+    c, _ = api
+    autre = (
+        asyncssh.generate_private_key("ssh-ed25519", comment="ali@poste").export_public_key("openssh").decode().strip()
+    )
+    r = await c.get("/api/cles")
+    assert r.json()["app"]["publique"].startswith("ssh-ed25519 ") and r.json()["app"]["empreinte"].startswith("SHA256:")
+    assert r.json()["banque"] == []
+
+    r = await c.put("/api/cles/ali-poste", json={"publique": autre})
+    assert r.status_code == 200 and r.json()["empreinte"] == empreinte(autre)
+    assert [k["nom"] for k in (await c.get("/api/cles")).json()["banque"]] == ["ali-poste"]
+    assert (await c.put("/api/cles/app", json={"publique": autre})).status_code == 422  # nom réservé
+    assert (await c.put("/api/cles/x", json={"publique": "pas une clé"})).status_code == 422
+    assert (await c.put("/api/cles/x", json={"publique": "-----BEGIN OPENSSH PRIVATE KEY-----"})).status_code == 422
+    assert (await c.put("/api/cles/..", json={"publique": autre})).status_code in (404, 422)
+
+    # Le poste (nœud de contact) : pas par ici. Une machine injoignable : le résultat le dit, sans tout arrêter.
+    assert (await c.get("/api/machines/poste/cles")).status_code == 409
+    await c.post(
+        "/api/machines", json={"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"}
+    )
+    r = await c.post("/api/cles/ali-poste/installer", json={"machines": ["s01", "poste", "inconnue"]})
+    res = {x["machine_id"]: x for x in r.json()}
+    assert not res["s01"]["ok"] and "connexion impossible" in res["s01"]["erreur"]
+    assert not res["poste"]["ok"] and not res["inconnue"]["ok"]
+    assert (await c.post("/api/cles/absente/installer", json={"machines": ["s01"]})).status_code == 404
+
+    assert (await c.delete("/api/cles/ali-poste")).status_code == 204
+    assert (await c.delete("/api/cles/ali-poste")).status_code == 404
