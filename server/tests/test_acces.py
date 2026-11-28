@@ -277,6 +277,7 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
     assert (await c.delete("/api/machines/s01")).status_code == 204
     assert (await c.delete("/api/machines/s01")).status_code == 404
     assert (await c.post("/api/machines/poste/cle", json={"password": "x"})).status_code == 409
+    assert (await c.get("/api/cle")).json()["publique"].startswith("ssh-ed25519 ")
 
 
 async def test_api_cle_machine_injoignable(api: tuple[httpx.AsyncClient, Store]) -> None:
