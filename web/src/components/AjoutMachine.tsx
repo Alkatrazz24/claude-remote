@@ -17,32 +17,13 @@ type Point = { ok: boolean | null; label: string; detail?: string };
 
 /** Ce que dit la vérification, point par point. */
 export function points(r: MachineCheck): Point[] {
-  if (!r.ok)
-    return [
-      {
-        ok: false,
-        label: "Connexion SSH avec la clé de l'app",
-        detail: r.erreur ?? "injoignable",
-      },
-    ];
+  if (!r.ok) return [{ ok: false, label: "Connexion SSH avec la clé de l'app", detail: r.erreur ?? "injoignable" }];
   const claude = claudeState(r);
   return [
     { ok: true, label: "Connexion SSH avec la clé de l'app" },
-    {
-      ok: !!r.claude_remote,
-      label: "claude-remote",
-      detail: r.claude_remote ?? "à installer",
-    },
-    {
-      ok: !!r.claude_code,
-      label: "Claude Code",
-      detail: r.claude_code ?? "à installer",
-    },
-    {
-      ok: r.claude_code ? r.claude_connecte === true && claude.ok : null,
-      label: "Claude Code connecté avec ton abonnement",
-      detail: r.claude_code ? claude.text : "après l'installation",
-    },
+    { ok: !!r.claude_remote, label: "claude-remote", detail: r.claude_remote ?? "à installer" },
+    { ok: !!r.claude_code, label: "Claude Code", detail: r.claude_code ?? "à installer" },
+    { ok: r.claude_code ? r.claude_connecte === true && claude.ok : null, label: "Claude Code connecté avec ton abonnement", detail: r.claude_code ? claude.text : "après l'installation" },
   ];
 }
 
@@ -96,18 +77,10 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
   function creer(e: FormEvent) {
     e.preventDefault();
     const m = nom.trim().toLowerCase();
-    if (!m || !cible.trim())
-      return setErreur("Indique un nom et l'accès SSH (utilisateur@hôte).");
-    if (kind === "noeud" && !parent)
-      return setErreur("Choisis le serveur de ce nœud.");
+    if (!m || !cible.trim()) return setErreur("Indique un nom et l'accès SSH (utilisateur@hôte).");
+    if (kind === "noeud" && !parent) return setErreur("Choisis le serveur de ce nœud.");
     void pas(async () => {
-      await api.addMachine({
-        id: m,
-        name: m,
-        kind,
-        ssh_target: cible.trim(),
-        parent_id: kind === "noeud" ? parent : null,
-      });
+      await api.addMachine({ id: m, name: m, kind, ssh_target: cible.trim(), parent_id: kind === "noeud" ? parent : null });
       setId(m);
       await onChanged();
       setEtape(1);
@@ -120,8 +93,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
     const pw = motDePasse;
     setMotDePasse("");
     void pas(async () => {
-      if (pw || parServeur)
-        await api.installKey(id, parServeur ? undefined : pw);
+      if (pw || parServeur) await api.installKey(id, parServeur ? undefined : pw);
     }).then(() => verifier(id));
   }
 
@@ -131,15 +103,10 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
     setFin(null);
     setOccupe(true);
     const ws = new WebSocket(installerUrl(id, conteneur, dossier.trim()));
-    ws.onmessage = (e) =>
-      setLog((l) => ((l ?? "") + String(e.data)).slice(-6000));
+    ws.onmessage = (e) => setLog((l) => ((l ?? "") + String(e.data)).slice(-6000));
     ws.onclose = (e) => {
       setOccupe(false);
-      if (e.code !== 1000)
-        return setFin({
-          ok: false,
-          text: e.reason || "connexion perdue pendant l'installation",
-        });
+      if (e.code !== 1000) return setFin({ ok: false, text: e.reason || "connexion perdue pendant l'installation" });
       api.testMachine(id).then(
         async (r) => {
           setCheck(r);
@@ -151,19 +118,13 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
     };
   }
 
-  const pret =
-    check?.ok &&
-    check.claude_remote &&
-    check.claude_code &&
-    check.claude_connecte === true;
-  const aConnecter =
-    check?.ok && check.claude_code && check.claude_connecte !== true;
+  const pret = check?.ok && check.claude_remote && check.claude_code && check.claude_connecte === true;
+  const aConnecter = check?.ok && check.claude_code && check.claude_connecte !== true;
   return (
     <section className="wizard" aria-label="Ajouter une machine">
       <header>
         <p className="note">
-          {kind === "serveur" ? "Ajouter un serveur" : "Ajouter un nœud"} ·
-          étape {etape + 1} sur {ETAPES.length}
+          {kind === "serveur" ? "Ajouter un serveur" : "Ajouter un nœud"} · étape {etape + 1} sur {ETAPES.length}
         </p>
         <h2>{ETAPES[etape]}</h2>
         <div className="steps" aria-hidden="true">
@@ -178,49 +139,24 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
           <fieldset className="seg">
             <legend>Type</legend>
             <label>
-              <input
-                type="radio"
-                name="kind"
-                checked={kind === "serveur"}
-                onChange={() => setKind("serveur")}
-              />{" "}
-              Serveur
+              <input type="radio" name="kind" checked={kind === "serveur"} onChange={() => setKind("serveur")} /> Serveur
             </label>
             <label>
-              <input
-                type="radio"
-                name="kind"
-                checked={kind === "noeud"}
-                onChange={() => setKind("noeud")}
-              />{" "}
-              Nœud
+              <input type="radio" name="kind" checked={kind === "noeud"} onChange={() => setKind("noeud")} /> Nœud
             </label>
           </fieldset>
           <label>
             Nom
-            <input
-              value={nom}
-              onChange={(e) => setNom(e.target.value)}
-              placeholder="s01"
-              pattern="[a-zA-Z0-9][a-zA-Z0-9-]*"
-            />
+            <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="s01" pattern="[a-zA-Z0-9][a-zA-Z0-9-]*" />
           </label>
           <label>
             Accès SSH
-            <input
-              value={cible}
-              onChange={(e) => setCible(e.target.value)}
-              placeholder="root@10.0.0.1"
-              className="mono"
-            />
+            <input value={cible} onChange={(e) => setCible(e.target.value)} placeholder="root@10.0.0.1" className="mono" />
           </label>
           {kind === "noeud" && (
             <label>
               Serveur
-              <select
-                value={parent}
-                onChange={(e) => setParent(e.target.value)}
-              >
+              <select value={parent} onChange={(e) => setParent(e.target.value)}>
                 <option value="">Choisir…</option>
                 {serveurs.map((s) => (
                   <option key={s.id} value={s.id}>
@@ -250,51 +186,30 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
       {etape === 1 && (
         <form className="addm" aria-label="La clé SSH" onSubmit={poserCle}>
           <p className="large">
-            L'app se connecte avec sa propre clé. Ajoute-la à{" "}
-            <span className="mono">~/.ssh/authorized_keys</span> sur {id}, ou
-            donne le mot de passe une fois et l'app la pose elle-même.
-            {kind === "noeud" &&
-              " Si le serveur joint déjà ce nœud avec ses propres clés, l'app peut aussi la poser en passant par lui, sans mot de passe."}
+            L'app se connecte avec sa propre clé. Ajoute-la à <span className="mono">~/.ssh/authorized_keys</span> sur {id}, ou donne le mot de passe une
+            fois et l'app la pose elle-même.
+            {kind === "noeud" && " Si le serveur joint déjà ce nœud avec ses propres clés, l'app peut aussi la poser en passant par lui, sans mot de passe."}
           </p>
           <div className="large keybox mono" aria-label="Clé publique de l'app">
             {cle ?? "lecture…"}
           </div>
           <div className="acts start large">
-            <button
-              className="btn small"
-              type="button"
-              disabled={!cle}
-              onClick={() => cle && void navigator.clipboard?.writeText(cle)}
-            >
+            <button className="btn small" type="button" disabled={!cle} onClick={() => cle && void navigator.clipboard?.writeText(cle)}>
               Copier la clé
             </button>
           </div>
           <label>
             Mot de passe SSH (facultatif)
-            <input
-              type="password"
-              autoComplete="off"
-              value={motDePasse}
-              onChange={(e) => setMotDePasse(e.target.value)}
-              placeholder="jamais enregistré"
-            />
+            <input type="password" autoComplete="off" value={motDePasse} onChange={(e) => setMotDePasse(e.target.value)} placeholder="jamais enregistré" />
           </label>
           {erreur && <p className="formerr">{erreur}</p>}
           <div className="acts start">
             <button className="btn primary" type="submit" disabled={occupe}>
-              {motDePasse
-                ? "Poser la clé et vérifier"
-                : "J'ai ajouté la clé : vérifier"}
+              {motDePasse ? "Poser la clé et vérifier" : "J'ai ajouté la clé : vérifier"}
             </button>
             {kind === "noeud" && parent && (
-              <button
-                className="btn"
-                type="button"
-                disabled={occupe}
-                onClick={() => poserCle(null, true)}
-              >
-                Sans mot de passe, par{" "}
-                {machines.find((m) => m.id === parent)?.name ?? parent}
+              <button className="btn" type="button" disabled={occupe} onClick={() => poserCle(null, true)}>
+                Sans mot de passe, par {machines.find((m) => m.id === parent)?.name ?? parent}
               </button>
             )}
             <button className="btn ghost" type="button" onClick={onClose}>
@@ -310,12 +225,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
           {check && (
             <ul className="checks large" aria-label="Vérification">
               {points(check).map((p) => (
-                <li
-                  key={p.label}
-                  className={
-                    p.ok === true ? "ok" : p.ok === false ? "err" : undefined
-                  }
-                >
+                <li key={p.label} className={p.ok === true ? "ok" : p.ok === false ? "err" : undefined}>
                   <span className="ic" aria-hidden="true">
                     {p.ok === true ? "✓" : p.ok === false ? "✕" : "…"}
                   </span>
@@ -333,11 +243,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
               </button>
             )}
             {check?.ok && !check.claude_remote && (
-              <button
-                className="btn primary"
-                type="button"
-                onClick={() => setEtape(3)}
-              >
+              <button className="btn primary" type="button" onClick={() => setEtape(3)}>
                 Installer
               </button>
             )}
@@ -346,19 +252,10 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
                 Se connecter à Claude Code
               </a>
             )}
-            <button
-              className="btn"
-              type="button"
-              disabled={occupe || !id}
-              onClick={() => id && void verifier(id)}
-            >
+            <button className="btn" type="button" disabled={occupe || !id} onClick={() => id && void verifier(id)}>
               Revérifier
             </button>
-            <button
-              className={pret ? "btn primary" : "btn ghost"}
-              type="button"
-              onClick={onClose}
-            >
+            <button className={pret ? "btn primary" : "btn ghost"} type="button" onClick={onClose}>
               {pret ? "Terminer" : "Fermer"}
             </button>
           </div>
@@ -370,39 +267,21 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
           <fieldset className="seg">
             <legend>Installer claude-remote</legend>
             <label>
-              <input
-                type="radio"
-                name="ou"
-                checked={!conteneur}
-                onChange={() => setConteneur(false)}
-              />{" "}
-              Sur l'hôte
+              <input type="radio" name="ou" checked={!conteneur} onChange={() => setConteneur(false)} /> Sur l'hôte
             </label>
             <label>
-              <input
-                type="radio"
-                name="ou"
-                checked={conteneur}
-                onChange={() => setConteneur(true)}
-              />{" "}
-              En conteneur
+              <input type="radio" name="ou" checked={conteneur} onChange={() => setConteneur(true)} /> En conteneur
             </label>
           </fieldset>
           <label>
             Dossier d'installation
-            <input
-              value={conteneur ? "dans l'image" : dossier}
-              disabled={conteneur}
-              onChange={(e) => setDossier(e.target.value)}
-              className="mono"
-            />
+            <input value={conteneur ? "dans l'image" : dossier} disabled={conteneur} onChange={(e) => setDossier(e.target.value)} className="mono" />
           </label>
           <p className="note">
             {conteneur
               ? "Podman (ou Docker) : rien d'autre ne change sur la machine, et Claude n'y voit que le conteneur et le réseau de l'hôte."
               : "Sur l'hôte : accès direct aux outils de la machine."}{" "}
-            Sans interaction : root, ou sudo sans mot de passe (sinon, bouton «
-            Installer » de la machine, dans le terminal).
+            Sans interaction : root, ou sudo sans mot de passe (sinon, bouton « Installer » de la machine, dans le terminal).
           </p>
           {log !== null && (
             <pre className="log large" aria-label="Installation">
@@ -410,21 +289,13 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
             </pre>
           )}
           {fin && (
-            <p
-              className={fin.ok ? "mnote ok large" : "mnote err large"}
-              role="status"
-            >
+            <p className={fin.ok ? "mnote ok large" : "mnote err large"} role="status">
               {fin.text}
             </p>
           )}
           <div className="acts start large">
             {!fin && (
-              <button
-                className="btn primary"
-                type="button"
-                disabled={occupe}
-                onClick={installer}
-              >
+              <button className="btn primary" type="button" disabled={occupe} onClick={installer}>
                 {occupe ? "Installation…" : "Installer"}
               </button>
             )}
@@ -438,12 +309,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
                 Réessayer
               </button>
             )}
-            <button
-              className="btn ghost"
-              type="button"
-              onClick={onClose}
-              disabled={occupe}
-            >
+            <button className="btn ghost" type="button" onClick={onClose} disabled={occupe}>
               {fin ? "Terminer" : "Plus tard"}
             </button>
           </div>
