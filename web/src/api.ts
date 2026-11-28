@@ -2,7 +2,12 @@ import type {
   Approval,
   Atelier,
   AtelierGenre,
+  Catalogue,
+  CatalogueElement,
+  GenreCatalogue,
+  Inventaire,
   Machine,
+  ResultatInstallation,
   TerminalAction,
   MachineCheck,
   MachineCreate,
@@ -108,6 +113,17 @@ export const api = {
     call<void>("PUT", `/api/machines/${id}/atelier/documentation`, { contenu }),
   askAtelier: (id: string, genre: AtelierGenre | "documentation", nom: string | null, consigne: string) =>
     call<Session>("POST", `/api/machines/${id}/atelier/demande`, { genre, nom, consigne }),
+  // Catalogue « Plugins et skills » : la banque de l'app, ce qui est installé où, l'installation en lot.
+  catalogue: () => call<Catalogue>("GET", "/api/catalogue"),
+  saveCatalogue: (genre: "skills" | "agents", nom: string, contenu: string) =>
+    call<CatalogueElement>("PUT", `/api/catalogue/${genre}/${encodeURIComponent(nom)}`, { contenu }),
+  deleteCatalogue: (genre: "skills" | "agents", nom: string) =>
+    call<void>("DELETE", `/api/catalogue/${genre}/${encodeURIComponent(nom)}`),
+  importCatalogue: (genre: "skills" | "agents", nom: string, machineId: string) =>
+    call<CatalogueElement>("POST", `/api/catalogue/${genre}/${encodeURIComponent(nom)}/importer/${machineId}`),
+  inventaire: (id: string) => call<Inventaire>("GET", `/api/machines/${id}/inventaire`),
+  installer: (genre: GenreCatalogue, nom: string, machines: string[], dossier: string | null) =>
+    call<ResultatInstallation[]>("POST", "/api/catalogue/installer", { genre, nom, machines, dossier }),
   fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 

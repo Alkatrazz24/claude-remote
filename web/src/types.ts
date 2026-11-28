@@ -171,3 +171,58 @@ export interface Services {
   ports: string[];
   en_echec: string[];
 }
+
+// --- Catalogue « Plugins et skills » ---
+export type GenreCatalogue = "skills" | "agents" | "plugins";
+
+export interface CatalogueElement {
+  genre: "skills" | "agents";
+  nom: string;
+  description: string;
+  version: string | null;
+  /** « projet » (écrit dans l'app) ou la machine d'où il a été importé. */
+  source: string;
+  contenu: string;
+  maj: string | null;
+}
+
+export interface PluginDispo {
+  id: string;
+  nom: string;
+  description: string;
+  marche: string | null;
+  version: string | null;
+}
+
+export interface Catalogue {
+  elements: CatalogueElement[];
+  plugins: PluginDispo[];
+  erreur_plugins: string | null;
+}
+
+export interface Installe {
+  nom: string;
+  version: string | null;
+  /** « ~ » : le ~/.claude du compte ; sinon le dossier du projet. */
+  dossier: string;
+}
+
+export interface PluginInstalle {
+  id: string;
+  version: string | null;
+  scope: string | null;
+  actif: boolean;
+}
+
+export interface Inventaire {
+  skills: Installe[];
+  agents: Installe[];
+  plugins: PluginInstalle[];
+  erreur_plugins: string | null;
+}
+
+export interface ResultatInstallation {
+  machine_id: string;
+  ok: boolean;
+  erreur: string | null;
+}

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import re
 import secrets
 from pathlib import Path
 from typing import Annotated, Any
@@ -34,17 +35,38 @@ from .acces import (
     terminal,
     verifier,
 )
+from .catalogue import chemin as chemin_catalogue
+from .catalogue import (
+    commande_plugin,
+    derniere_ligne,
+    ecrire_local,
+    ecrire_ssh,
+    element,
+    inventaire_local,
+    inventaire_ssh,
+    lire_local,
+    plugins_disponibles,
+    sortie_locale,
+    sortie_ssh,
+    verifier_dossier,
+)
 from .etat_claude import AccesLocalError, Action, Canal, commande_locale, commande_ssh, etat_local, lancer_local
 from .manager import SessionError, SessionManager
 from .models import (
     NOM_ATELIER,
+    PLUGIN_ID,
     Approval,
     ApprovalAnswer,
     Atelier,
     AtelierDemande,
     AtelierTexte,
+    Catalogue,
+    CatalogueElement,
+    CatalogueTexte,
     Event,
     ForkCreate,
+    InstallationLot,
+    Inventaire,
     KeyInstall,
     Machine,
     MachineCheck,
@@ -53,6 +75,7 @@ from .models import (
     MachineRole,
     MessageCreate,
     PrincipalCreate,
+    ResultatInstallation,
     Services,
     Session,
     SessionCreate,
@@ -242,6 +265,111 @@ def create_app(
                 on_node=True,
             )
         )
+
+    # Catalogue « Plugins et skills » : la banque de l'app, ce qui est installé où, l'installation en lot.
+    @app.get("/api/catalogue", dependencies=api)
+    async def get_catalogue() -> Catalogue:
+        try:
+            plugins, erreur = await plugins_disponibles(), None
+        except (AccesError, ValueError, TimeoutError, OSError) as exc:
+            plugins, erreur = [], str(exc) or "délai dépassé"
+        return Catalogue(elements=store.list_catalogue(), plugins=plugins, erreur_plugins=erreur)
+
+    @app.put("/api/catalogue/{genre}/{nom}", dependencies=api)
+    async def put_catalogue(
+        genre: Annotated[str, FastPath(pattern=GENRE)],
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)],
+        data: CatalogueTexte,
+    ) -> CatalogueElement:
+        return store.put_catalogue(element(genre, nom, data.contenu, data.source))
+
+    @app.delete("/api/catalogue/{genre}/{nom}", status_code=204, dependencies=api)
+    async def delete_catalogue(
+        genre: Annotated[str, FastPath(pattern=GENRE)], nom: Annotated[str, FastPath(pattern=NOM_ATELIER)]
+    ) -> None:
+        if not store.delete_catalogue(genre, nom):
+            raise HTTPException(404, f"{genre}/{nom} n'est pas dans le catalogue")
+
+    @app.post("/api/catalogue/{genre}/{nom}/importer/{machine_id}", dependencies=api)
+    async def importer_catalogue(
+        genre: Annotated[str, FastPath(pattern=GENRE)],
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)],
+        machine_id: str,
+    ) -> CatalogueElement:
+        """Ajoute au catalogue une skill ou un agent du ~/.claude d'une machine."""
+        m = _machine(machine_id)
+        with _ssh_502():
+            if m.role is MachineRole.CONTACT:
+                texte = lire_local(genre, nom)
+            else:
+                a = _acces()
+                atelier = await lire_atelier(m, rebond(m, store.get_machine), a.cle, a.known_hosts)
+                items = atelier.agents if genre == "agents" else atelier.skills
+                texte = next((i.contenu for i in items if i.nom == nom), None)
+        if texte is None:
+            raise HTTPException(404, f"{genre}/{nom} est introuvable sur {m.id}")
+        return store.put_catalogue(element(genre, nom, texte, m.id))
+
+    @app.get("/api/machines/{machine_id}/inventaire", dependencies=api)
+    async def get_inventaire(machine_id: str) -> Inventaire:
+        """Skills et agents (dans le ~/.claude du compte et les dossiers où l'app a installé), et plugins."""
+        m = _machine(machine_id)
+        dossiers = store.dossiers_installation(m.id)
+        if m.role is MachineRole.CONTACT:
+            return await inventaire_local(dossiers)
+        a = _acces()
+        with _ssh_502():
+            return await inventaire_ssh(m, rebond(m, store.get_machine), a.cle, a.known_hosts, dossiers)
+
+    async def _installer_sur(m: Machine, lot: InstallationLot, contenu: str | None) -> ResultatInstallation:
+        try:
+            dossier = verifier_dossier(lot.dossier)
+            if lot.genre == "plugins":
+                if m.role is MachineRole.CONTACT:
+                    args = ["plugin", "install", lot.nom, *(["--scope", "project"] if dossier else [])]
+                    code, sortie = await sortie_locale(args, cwd=dossier)
+                else:
+                    a = _acces()
+                    commande = commande_plugin(lot.nom, dossier)
+                    code, sortie = await sortie_ssh(m, rebond(m, store.get_machine), a.cle, commande, a.known_hosts)
+                if code != 0:
+                    return ResultatInstallation(machine_id=m.id, ok=False, erreur=derniere_ligne(sortie))
+            else:
+                assert contenu is not None
+                fichier = chemin_catalogue(lot.genre, lot.nom, dossier)
+                if m.role is MachineRole.CONTACT:
+                    ecrire_local(lot.genre, lot.nom, dossier, contenu)
+                else:
+                    a = _acces()
+                    await ecrire_ssh(m, rebond(m, store.get_machine), a.cle, a.known_hosts, fichier, contenu)
+                if dossier:
+                    store.add_installation(m.id, dossier)
+        except (AccesError, TimeoutError, OSError, HTTPException) as exc:
+            detail = exc.detail if isinstance(exc, HTTPException) else str(exc) or "délai dépassé"
+            return ResultatInstallation(machine_id=m.id, ok=False, erreur=str(detail))
+        return ResultatInstallation(machine_id=m.id, ok=True)
+
+    @app.post("/api/catalogue/installer", dependencies=api)
+    async def installer_lot(lot: InstallationLot) -> list[ResultatInstallation]:
+        """Installe une skill, un agent (depuis le catalogue) ou un plugin sur chaque machine, en parallèle ;
+        le résultat dit, machine par machine, ce qui a marché."""
+        contenu = None
+        if lot.genre == "plugins":
+            if not re.fullmatch(PLUGIN_ID, lot.nom):
+                raise HTTPException(422, f"plugin invalide : {lot.nom}")
+        else:
+            e = store.get_catalogue(lot.genre, lot.nom)
+            if e is None:
+                raise HTTPException(404, f"{lot.genre}/{lot.nom} n'est pas dans le catalogue")
+            contenu = e.contenu
+        machines = [_machine(i) for i in dict.fromkeys(lot.machines)]
+        limite = asyncio.Semaphore(8)
+
+        async def une(m: Machine) -> ResultatInstallation:
+            async with limite:
+                return await _installer_sur(m, lot, contenu)
+
+        return list(await asyncio.gather(*(une(m) for m in machines)))
 
     @app.get("/api/sessions", dependencies=api)
     async def list_sessions() -> list[Session]:

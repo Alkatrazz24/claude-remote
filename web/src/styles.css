@@ -264,3 +264,34 @@ a.btn.primary { color: var(--panel) }
 .field label.inline { display: flex; gap: 8px; align-items: center; color: var(--fg) }
 .field label.inline input { width: auto }
 .consignes { white-space: pre-wrap; font-size: .82rem }
+
+/* Plugins et skills : catalogue, installation en lot, où c'est installé */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+.bank-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 14px 0 }
+.bank-bar input { flex: 1; min-width: 200px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 10px; font: inherit; color: var(--fg); background: var(--panel) }
+.fchip { border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 999px; padding: 3px 11px; font: inherit; font-size: .82rem; cursor: pointer; transition: background var(--dur-micro), color var(--dur-micro) }
+.fchip[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent) }
+.bank { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 12px }
+.bcard { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; background: var(--panel); display: flex; flex-direction: column; gap: 8px; animation: rise var(--dur-state) var(--ease-out) both; animation-delay: calc(var(--i, 0) * var(--stagger)) }
+.bcard .top { display: flex; gap: 10px; align-items: flex-start }
+.bcard p { margin: 0; font-size: .86rem; flex: 1 }
+.bcard .acts { justify-content: flex-start }
+.row.small { gap: 6px; font-size: .78rem }
+.bico { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; font-weight: 600; font-size: .8rem; flex: none; background: var(--accent-soft); color: var(--accent) }
+.bico.agents { background: var(--ok-bg); color: var(--ok) }
+.bico.plugins { background: var(--warn-bg); color: var(--warn) }
+.addm .large, .addm.editeur label { grid-column: 1 / -1 }
+.addm textarea { border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font-family: var(--f-mono); font-size: .82rem; color: var(--fg); background: var(--panel); resize: vertical }
+.addm.install { margin: 12px 0 }
+.pickers { display: grid; gap: 10px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)) }
+.pick-g { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px 8px; margin: 0; display: flex; flex-direction: column; gap: 3px }
+.pick-g legend { padding: 0 4px; font-weight: 600; font-size: .84rem }
+.addm .pick-g label { flex-direction: row; align-items: center; gap: 6px; color: var(--fg) }
+.resultats { list-style: none; padding: 0; margin: 0 }
+.inst-tbl .exp { border: 0; background: none; font: inherit; color: var(--fg); cursor: pointer; padding: 0; display: inline-flex; gap: 6px; align-items: center }
+.inst-tbl .car { display: inline-block; transition: transform var(--dur-micro) }
+.inst-tbl tr.open .car { transform: rotate(90deg) }
+.inst-tbl .upd { margin-left: 6px }
+.cov { height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; width: 70px }
+.cov span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-state) var(--ease-out) }
+.detail { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); font-size: .84rem }
