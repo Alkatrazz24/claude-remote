@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -351,3 +352,24 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
     o2 = sdk2.options
     assert o2 is not None and o2.agents is None and o2.plugins == [] and o2.skills is None
     assert "Cluster" not in o2.system_prompt["append"]  # type: ignore[index]
+
+
+def test_skills_copiees_quand_le_lien_est_refuse(tmp_path, monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    """Sous Windows sans droit d'administration, un lien symbolique est refusé (WinError 1314) : les skills
+    sont copiées, et la copie disparaît après le tour."""
+    from claude_remote.claude_runner import plugin_skills
+
+    skills = tmp_path / "skills"
+    (skills / "disque").mkdir(parents=True)
+    (skills / "disque" / "SKILL.md").write_text("---\nname: disque\n---\n")
+
+    def refuse(*_a: object, **_k: object) -> None:
+        raise OSError(1314, "Le client ne dispose pas d'un privilège nécessaire")
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    with plugin_skills(skills) as racine:
+        assert racine is not None
+        assert (racine / "skills" / "disque" / "SKILL.md").read_text().startswith("---")
+        assert not (racine / "skills").is_symlink()
+    assert not racine.exists()
+    assert (skills / "disque" / "SKILL.md").is_file()  # l'original n'est pas touché
