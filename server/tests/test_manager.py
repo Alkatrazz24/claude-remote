@@ -1,0 +1,165 @@
+"""Règles de l'arbre des sessions et déroulé des tours, avec le faux Claude."""
+
+import pytest
+
+from claude_remote.manager import SessionError, SessionManager
+from claude_remote.models import EventType, ForkCreate, SessionCreate, SessionKind, SessionStatus
+from claude_remote.runner import FakeRunner, fail, say, tool
+
+
+def principal(prompt: str = "Prépare worker-1 et vérifie le RAID") -> SessionCreate:
+    return SessionCreate(kind=SessionKind.PRINCIPAL, machine_id="main", prompt=prompt)
+
+
+async def test_principal_turn_runs_and_waits_for_input(manager: SessionManager, runner: FakeRunner) -> None:
+    runner.when("raid", tool("Bash", "cat /proc/mdstat", "md0 [UU]"), say("RAID sain."))
+    s = await manager.create(principal())
+    assert s.status is SessionStatus.RUNNING
+    await manager.drain()
+    s = manager.get(s.id)
+    assert s.status is SessionStatus.WAITING_INPUT
+    assert s.sdk_session_id and s.sdk_session_id.startswith("fake-")
+    types = [e.type for e in manager.store.list_events(s.id)]
+    assert types == [EventType.USER_MESSAGE, EventType.TOOL, EventType.TOOL_RESULT, EventType.ASSISTANT_MESSAGE]
+    assert s.title == "Prépare worker-1 et vérifie le RAID"
+
+
+async def test_second_turn_resumes_same_sdk_session(manager: SessionManager, runner: FakeRunner) -> None:
+    s = await manager.create(principal())
+    await manager.drain()
+    sdk = manager.get(s.id).sdk_session_id
+    await manager.send(s.id, "et ensuite ?")
+    await manager.drain()
+    assert runner.calls[-1].resume == sdk and runner.calls[-1].fork is False
+    assert manager.get(s.id).sdk_session_id == sdk
+
+
+async def test_only_one_open_principal(manager: SessionManager) -> None:
+    first = await manager.create(principal())
+    with pytest.raises(SessionError) as e:
+        await manager.create(principal())
+    assert e.value.code == 409
+    manager.store.update_session(first.id, status=SessionStatus.DONE)
+    await manager.create(principal())  # la précédente est close : on peut en rouvrir une
+
+
+@pytest.mark.parametrize(
+    ("kind", "with_parent", "code"),
+    [
+        (SessionKind.SUB, False, 400),
+        (SessionKind.FORK, False, 400),
+        (SessionKind.INDEPENDENT, True, 400),
+        (SessionKind.PRINCIPAL, True, 400),
+    ],
+)
+async def test_parent_rules(manager: SessionManager, kind: SessionKind, with_parent: bool, code: int) -> None:
+    root = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="main", prompt="x"))
+    await manager.drain()
+    with pytest.raises(SessionError) as e:
+        await manager.create(
+            SessionCreate(kind=kind, machine_id="main", prompt="y", parent_id=root.id if with_parent else None)
+        )
+    assert e.value.code == code
+
+
+async def test_unknown_machine_and_parent(manager: SessionManager) -> None:
+    with pytest.raises(SessionError) as e:
+        await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="nope", prompt="x"))
+    assert e.value.code == 404
+    with pytest.raises(SessionError) as e:
+        await manager.create(SessionCreate(kind=SessionKind.SUB, machine_id="main", prompt="x", parent_id="nope"))
+    assert e.value.code == 404
+
+
+async def test_sub_session_on_relay_machine(manager: SessionManager) -> None:
+    p = await manager.create(principal())
+    sub = await manager.create(
+        SessionCreate(kind=SessionKind.SUB, machine_id="worker-1", prompt="Pilotes GPU", parent_id=p.id, cwd="/opt")
+    )
+    await manager.drain()
+    assert (sub.machine_id, sub.parent_id, sub.cwd) == ("worker-1", p.id, "/opt")
+    tree = manager.tree()
+    assert [n.id for n in tree] == [p.id]
+    assert [c.id for c in tree[0].children] == [sub.id]
+
+
+async def test_fork_needs_a_finished_turn(manager: SessionManager, runner: FakeRunner) -> None:
+    runner.delay = 0.05
+    p = await manager.create(principal())
+    with pytest.raises(SessionError) as e:  # le premier tour n'a pas encore rendu d'identifiant SDK
+        await manager.fork(p.id, ForkCreate(prompt="autre piste"))
+    assert e.value.code == 409
+    await manager.drain()
+
+
+async def test_fork_copies_history_without_touching_parent(manager: SessionManager, runner: FakeRunner) -> None:
+    p = await manager.create(principal())
+    await manager.drain()
+    parent_before = manager.get(p.id)
+    events_before = manager.store.list_events(p.id)
+
+    f = await manager.fork(p.id, ForkCreate(prompt="Et si on changeait le câble ?"))
+    await manager.drain()
+    f = manager.get(f.id)
+
+    call = runner.calls[-1]
+    assert (call.resume, call.fork) == (parent_before.sdk_session_id, True)
+    assert f.kind is SessionKind.FORK and f.parent_id == p.id
+    assert f.fork_point == len(events_before)
+    assert f.sdk_session_id and f.sdk_session_id != parent_before.sdk_session_id
+    # la session d'origine n'a pas bougé
+    assert manager.get(p.id) == parent_before
+    assert manager.store.list_events(p.id) == events_before
+
+
+async def test_fork_without_prompt_forks_on_first_message(manager: SessionManager, runner: FakeRunner) -> None:
+    p = await manager.create(principal())
+    await manager.drain()
+    f = await manager.fork(p.id, ForkCreate())
+    assert f.status is SessionStatus.WAITING_INPUT and f.title.startswith("Fork de ")
+    assert len(runner.calls) == 1  # rien n'est lancé tant que l'utilisateur n'écrit pas
+
+    await manager.send(f.id, "autre piste")
+    await manager.drain()
+    assert runner.calls[-1].fork is True
+    own = manager.get(f.id).sdk_session_id
+    await manager.send(f.id, "suite")
+    await manager.drain()
+    assert (runner.calls[-1].resume, runner.calls[-1].fork) == (own, False)
+
+
+async def test_fork_stays_on_parent_machine(manager: SessionManager) -> None:
+    p = await manager.create(principal())
+    await manager.drain()
+    f = await manager.create(SessionCreate(kind=SessionKind.FORK, machine_id="main", prompt="x", parent_id=p.id))
+    assert f.machine_id == "main"
+
+
+async def test_cannot_send_while_running(manager: SessionManager, runner: FakeRunner) -> None:
+    runner.delay = 0.05
+    p = await manager.create(principal())
+    with pytest.raises(SessionError) as e:
+        await manager.send(p.id, "encore")
+    assert e.value.code == 409
+    await manager.drain()
+
+
+async def test_runner_failure_is_visible(manager: SessionManager, runner: FakeRunner) -> None:
+    runner.when("casse", say("je regarde"), fail("Claude Code injoignable sur worker-1"))
+    s = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="worker-1", prompt="ça casse"))
+    await manager.drain()
+    assert manager.get(s.id).status is SessionStatus.ERROR
+    last = manager.store.list_events(s.id)[-1]
+    assert last.type is EventType.ERROR and "injoignable" in last.payload["message"]
+
+
+async def test_bus_sees_session_and_events(manager: SessionManager) -> None:
+    q = manager.bus.subscribe()
+    s = await manager.create(principal())
+    await manager.drain()
+    seen = []
+    while not q.empty():
+        seen.append(q.get_nowait())
+    statuses = [m["session"]["status"] for m in seen if m["type"] == "session" and m["session"]["id"] == s.id]
+    assert statuses == ["waiting_input", "running", "waiting_input"]
+    assert [m["event"]["type"] for m in seen if m["type"] == "event"] == ["user_message", "assistant_message"]

@@ -1,0 +1,121 @@
+import { expect, test } from "@playwright/test";
+
+// Les parcours de la maquette, avec le faux Claude : démarrer la principale, forker,
+// lancer une sous-session sur worker-1, voir l'arbre et les machines.
+
+test.describe.configure({ mode: "serial" });
+
+test("démarrer la session principale et voir Claude répondre", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Nouvelle session" })).toBeVisible();
+  await expect(page.getByText("En direct")).toBeVisible();
+
+  await page.getByLabel("Premier message").fill("Vérifie le RAID du serveur");
+  await page.getByRole("button", { name: "Démarrer la session" }).click();
+  await expect(page.getByRole("list", { name: "Démarrage" })).toBeVisible();
+
+  await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
+  await expect(page.getByText("Claude travaille sur main…")).toBeVisible();
+  await expect(page.getByText("cat /proc/mdstat")).toBeVisible();
+  await expect(page.getByText("md0 est sain")).toBeVisible();
+  await expect(page.locator(".head .pill")).toHaveText("attend ton message");
+
+  // Un second message reprend la même session.
+  await page.getByLabel(/Message à/).fill("Et le dossier ?");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
+});
+
+test("forker ici crée une branche sans toucher à l'origine", async ({ page }) => {
+  await page.goto("/"); // l'écran par défaut est la principale ouverte
+  await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
+  const before = await page.locator(".msgs > *").count();
+
+  await page.getByRole("button", { name: "Forker ici" }).click();
+  await expect(page.getByRole("heading", { name: "Fork de Vérifie le RAID du serveur" })).toBeVisible();
+  await expect(page.getByText(/l'historique jusque-là est copié/)).toBeVisible();
+  await expect(page.getByRole("status")).toContainText("Fork créé");
+
+  await page.getByLabel(/Message à/).fill("Essaie une autre piste");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText("Reçu : Essaie une autre piste")).toBeVisible();
+
+  await page.getByRole("link", { name: /^Vérifie le RAID du serveur/ }).first().click();
+  await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
+  await expect(page.getByText("Essaie une autre piste")).toHaveCount(0);
+  await expect(page.locator(".msgs > *")).toHaveCount(before);
+});
+
+test("une sous-session sur worker-1, puis l'arbre et les machines", async ({ page }) => {
+  await page.goto("/#/nouvelle");
+  await page.getByRole("button", { name: /worker-1/ }).click();
+  await expect(page.getByRole("button", { name: /Sous-session de la principale/ })).toHaveAttribute("aria-pressed", "true");
+  await page.getByLabel("Premier message").fill("Prépare worker-1");
+  await page.getByRole("button", { name: "Démarrer la session" }).click();
+  await expect(page.getByText("Reçu : Prépare worker-1")).toBeVisible();
+  await expect(page.getByText("Sous-session de « Vérifie le RAID du serveur »")).toBeVisible();
+
+  await page.getByRole("link", { name: "Arbre des sessions" }).click();
+  const graph = page.getByRole("img", { name: "Arbre des sessions dans le temps" });
+  await expect(graph.locator("path.lane")).toHaveCount(3);
+  await expect(graph.locator('path[data-kind="fork"]')).toHaveAttribute("stroke-dasharray", "5 4");
+  await page.locator(".glabels").getByRole("button", { name: /Prépare worker-1/ }).click();
+  await expect(page.locator(".detail")).toContainText("Nouvelle session avec une consigne courte");
+
+  await page.getByRole("link", { name: /Machines/ }).click();
+  await expect(page.getByRole("row", { name: /main/ })).toContainText("nœud de contact");
+  await expect(page.getByRole("row", { name: /worker-1/ })).toContainText("relais");
+});
+
+test("une erreur de Claude s'affiche dans le fil", async ({ page }) => {
+  await page.goto("/#/nouvelle");
+  await page.getByRole("button", { name: /Session indépendante/ }).click();
+  await page.getByLabel("Premier message").fill("provoque une erreur");
+  await page.getByRole("button", { name: "Démarrer la session" }).click();
+  await expect(page.getByRole("alert")).toContainText("erreur demandée");
+  await expect(page.locator(".head .pill")).toHaveText("en erreur");
+});
+
+test("l'orchestrateur propose une sous-session, l'utilisateur la lance, le résultat revient une fois", async ({ page }) => {
+  await page.goto("/"); // la principale ouverte
+  await page.getByLabel(/Message à/).fill("Lance une sous-session pour préparer worker-1");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+
+  const card = page.locator("[data-launch]").last();
+  await expect(card).toContainText("L'orchestrateur propose une sous-session · Préparer worker-1");
+  await expect(card).toContainText("Vérifie le système.");
+  await expect(page.getByText("Proposer une sous-session · Préparer worker-1")).toBeVisible();
+  // Rien n'est lancé sans accord : la sous-session n'existe pas encore.
+  await expect(page.getByRole("navigation", { name: "Sessions" }).getByText("Préparer worker-1")).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Lancer" }).click();
+  await expect(card).toContainText("Sous-session lancée avec ton accord");
+  await expect(page.locator(".result").filter({ hasText: "Résultat renvoyé par" })).toContainText("Debian GNU/Linux 12");
+  await expect(page.getByText("Bien reçu. La sous-session a terminé")).toBeVisible();
+  await expect(page.locator(".result").filter({ hasText: "Résultat renvoyé par" })).toHaveCount(1);
+
+  await card.getByRole("link", { name: /Préparer worker-1/ }).click();
+  await expect(page.getByRole("heading", { name: "Préparer worker-1" })).toBeVisible();
+  await expect(page.locator(".copied").filter({ hasText: "Consigne de" })).toContainText("Vérifie le système.");
+  await expect(page.getByText("Renvoyé à la session principale", { exact: true })).toBeVisible();
+  await expect(page.locator(".head .pill")).toHaveText("terminée");
+});
+
+test("refuser une proposition : rien n'est lancé", async ({ page }) => {
+  await page.goto("/");
+  await page.getByLabel(/Message à/).fill("Encore une sous-session, s'il te plaît");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  const card = page.locator("[data-launch]").last();
+  await card.getByRole("button", { name: "Refuser" }).click();
+  await expect(card).toContainText("Sous-session refusée");
+  await expect(page.getByText("Compris, je ne lance rien.")).toBeVisible();
+});
+
+test("un fork montre l'historique copié de sa session d'origine", async ({ page }) => {
+  await page.goto("/#/arbre");
+  await page.locator(".glabels").getByRole("button", { name: /Fork de Vérifie le RAID/ }).click();
+  await page.locator(".detail").getByRole("link", { name: "Ouvrir" }).click();
+  const history = page.getByLabel("Historique copié de « Vérifie le RAID du serveur »");
+  await expect(history).toContainText("md0 est sain");
+  await expect(history).not.toContainText("Lance une sous-session"); // ajouté après le fork
+});

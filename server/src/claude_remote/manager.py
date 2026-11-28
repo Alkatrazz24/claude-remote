@@ -1,0 +1,345 @@
+"""Gestionnaire de sessions : l'arbre, les états, et qui fait tourner quoi."""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import uuid
+from collections.abc import Callable
+from typing import Any
+
+from .models import (
+    ACTIVE_STATUSES,
+    Approval,
+    ApprovalDecision,
+    EventType,
+    ForkCreate,
+    Machine,
+    Session,
+    SessionCreate,
+    SessionKind,
+    SessionNode,
+    SessionStatus,
+)
+from .runner import Runner, TurnRequest
+from .store import Store, now
+
+LAUNCH = "launch"
+
+SUB_BRIEF = (
+    "Consigne de l'orchestrateur (session « {parent} ») :\n{prompt}\n\n"
+    "Tu es une sous-session de claude-remote. Quand tu as fini, appelle une seule fois l'outil "
+    "return_result avec un résumé court de ce que tu as trouvé ou fait."
+)
+
+
+class SessionError(Exception):
+    """Demande refusée. `code` donne le statut HTTP à renvoyer."""
+
+    def __init__(self, code: int, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+class EventBus:
+    """Diffuse ce qui change (événements, états) à toutes les interfaces connectées."""
+
+    def __init__(self) -> None:
+        self._queues: set[asyncio.Queue[dict[str, Any]]] = set()
+
+    def subscribe(self) -> asyncio.Queue[dict[str, Any]]:
+        q: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=1000)
+        self._queues.add(q)
+        return q
+
+    def unsubscribe(self, q: asyncio.Queue[dict[str, Any]]) -> None:
+        self._queues.discard(q)
+
+    def publish(self, message: dict[str, Any]) -> None:
+        for q in list(self._queues):
+            with contextlib.suppress(asyncio.QueueFull):  # un client trop lent rate des messages, il recharge
+                q.put_nowait(message)
+
+
+RunnerFor = Callable[[Machine], Runner]
+
+
+class SessionManager:
+    def __init__(self, store: Store, runner_for: RunnerFor, bus: EventBus | None = None) -> None:
+        self.store = store
+        self.runner_for = runner_for
+        self.bus = bus or EventBus()
+        self._tasks: set[asyncio.Task[None]] = set()
+        # Messages pour une session occupée (résultat d'une sous-session…), remis à la fin de son tour.
+        self._inbox: dict[str, list[tuple[str, dict[str, Any]]]] = {}
+
+    # --- lecture --------------------------------------------------------------------
+    def get(self, session_id: str) -> Session:
+        s = self.store.get_session(session_id)
+        if s is None:
+            raise SessionError(404, f"session inconnue : {session_id}")
+        return s
+
+    def tree(self) -> list[SessionNode]:
+        nodes = {s.id: SessionNode(**s.model_dump()) for s in self.store.list_sessions()}
+        roots: list[SessionNode] = []
+        for node in nodes.values():
+            parent = nodes.get(node.parent_id) if node.parent_id else None
+            (parent.children if parent else roots).append(node)
+        return roots
+
+    # --- création -------------------------------------------------------------------
+    async def create(self, data: SessionCreate) -> Session:
+        machine = self.store.get_machine(data.machine_id)
+        if machine is None:
+            raise SessionError(404, f"machine inconnue : {data.machine_id}")
+        parent = self.get(data.parent_id) if data.parent_id else None
+
+        if data.kind is SessionKind.FORK:
+            if parent is None:
+                raise SessionError(400, "un fork a besoin d'une session parente")
+            return await self.fork(parent.id, ForkCreate(prompt=data.prompt, title=data.title))
+        if data.kind is SessionKind.SUB and parent is None:
+            raise SessionError(400, "une sous-session a besoin d'une session parente")
+        if data.kind in (SessionKind.PRINCIPAL, SessionKind.INDEPENDENT) and parent is not None:
+            raise SessionError(400, f"une session « {data.kind.value} » n'a pas de parent")
+        if data.kind is SessionKind.PRINCIPAL and self._open_principal() is not None:
+            raise SessionError(409, "une session principale est déjà ouverte")
+
+        session = self.store.add_session(
+            Session(
+                id=_new_id(),
+                title=data.title or _title_from(data.prompt),
+                kind=data.kind,
+                machine_id=machine.id,
+                parent_id=parent.id if parent else None,
+                cwd=data.cwd,
+                permission_mode=data.permission_mode,
+                status=SessionStatus.WAITING_INPUT,
+                created_at=now(),
+            )
+        )
+        self._publish_session(session)
+        await self._start_turn(session, data.prompt)
+        return self.get(session.id)
+
+    async def fork(self, parent_id: str, data: ForkCreate) -> Session:
+        parent = self.get(parent_id)
+        if parent.sdk_session_id is None:
+            raise SessionError(409, "rien à forker : la session parente n'a encore rien échangé")
+        session = self.store.add_session(
+            Session(
+                id=_new_id(),
+                title=data.title or f"Fork de {parent.title}"[:120],
+                kind=SessionKind.FORK,
+                machine_id=parent.machine_id,  # l'historique SDK vit sur la machine du parent
+                parent_id=parent.id,
+                cwd=parent.cwd,
+                permission_mode=parent.permission_mode,
+                status=SessionStatus.WAITING_INPUT,
+                fork_point=self.store.count_events(parent.id),
+                created_at=now(),
+            )
+        )
+        self._publish_session(session)
+        if data.prompt:
+            await self._start_turn(session, data.prompt)
+        return self.get(session.id)
+
+    # --- conversation ---------------------------------------------------------------
+    async def send(self, session_id: str, text: str) -> Session:
+        session = self.get(session_id)
+        if session.status is SessionStatus.RUNNING:
+            raise SessionError(409, "Claude travaille déjà sur cette session, attends la fin du tour")
+        if session.status is SessionStatus.WAITING_APPROVAL:
+            raise SessionError(409, "une demande d'accord attend ta réponse")
+        if session.status is SessionStatus.DONE:
+            raise SessionError(409, "session terminée")
+        await self._start_turn(session, text)
+        return self.get(session.id)
+
+    # --- orchestration (jalon 4) ---------------------------------------------------
+    async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str:
+        """Outil de l'orchestrateur : rien n'est lancé sans l'accord de l'utilisateur."""
+        parent = self.get(parent_id)
+        if self.store.get_machine(machine_id) is None:
+            known = ", ".join(m.id for m in self.store.list_machines())
+            return f"Machine inconnue : {machine_id!r}. Machines disponibles : {known}."
+        if not prompt.strip():
+            return "La consigne est vide : précise ce que la sous-session doit faire."
+        details: dict[str, Any] = {"machine_id": machine_id, "cwd": cwd or parent.cwd, "prompt": prompt.strip()}
+        details["title"] = (title.strip() or _title_from(prompt))[:120]
+        approval = self.store.add_approval(parent_id, LAUNCH, details)
+        await self._emit(parent_id, EventType.LAUNCH_REQUEST, {"approval_id": approval.id, **details})
+        return (
+            f"Proposition n°{approval.id} envoyée à l'utilisateur : « {details['title']} » sur {machine_id}. "
+            "Rien n'est lancé tant qu'il n'a pas accepté. Tu recevras le résultat de la sous-session "
+            "dans cette conversation, ou un message s'il refuse. Termine ton tour en attendant."
+        )
+
+    async def list_sessions(self) -> str:
+        lines = [
+            f"- {s.id} · {s.title} · {s.kind.value} · {s.machine_id} · {s.status.value}"
+            + (f" · parent {s.parent_id}" if s.parent_id else "")
+            for s in self.store.list_sessions()
+        ]
+        machines = ", ".join(f"{m.id} ({m.role.value})" for m in self.store.list_machines())
+        return f"Machines : {machines}\nSessions :\n" + ("\n".join(lines) or "(aucune)")
+
+    async def return_result(self, session_id: str, summary: str) -> str:
+        s = self.get(session_id)
+        if s.kind is not SessionKind.SUB or s.parent_id is None:
+            return "Seule une sous-session peut renvoyer un résultat."
+        if not summary.strip():
+            return "Le résumé est vide."
+        if self.store.has_event(session_id, EventType.RESULT):
+            return "Résultat déjà renvoyé : il n'est transmis qu'une seule fois."
+        await self._emit(session_id, EventType.RESULT, {"summary": summary.strip()})
+        await self._deliver(
+            s.parent_id,
+            f"Résultat de la sous-session « {s.title} » ({s.machine_id}) :\n{summary.strip()}",
+            {"from_session": s.id, "kind": "result"},
+        )
+        return "Résultat transmis à la session principale. Tu peux terminer."
+
+    async def decide(self, approval_id: int, decision: ApprovalDecision) -> Approval:
+        """Réponse de l'utilisateur à une proposition de sous-session."""
+        if self.store.get_approval(approval_id) is None:
+            raise SessionError(404, f"demande inconnue : {approval_id}")
+        decided = self.store.decide_approval(approval_id, decision)
+        if decided is None:
+            raise SessionError(409, "cette demande a déjà reçu une réponse")
+        parent = self.get(decided.session_id)
+        d = decided.details
+        payload: dict[str, Any] = {"approval_id": approval_id, "decision": decision.value}
+        if decision is ApprovalDecision.APPROVED:
+            sub = await self._create_sub(parent, d)
+            self.store.set_approval_session(approval_id, sub.id)
+            await self._emit(parent.id, EventType.LAUNCH_DECISION, {**payload, "session_id": sub.id})
+        else:
+            await self._emit(parent.id, EventType.LAUNCH_DECISION, payload)
+            await self._deliver(
+                parent.id,
+                f"L'utilisateur a refusé la sous-session « {d['title']} » sur {d['machine_id']}.",
+                {"kind": "denied", "approval_id": approval_id},
+            )
+        result = self.store.get_approval(approval_id)
+        assert result is not None
+        return result
+
+    async def _create_sub(self, parent: Session, d: dict[str, Any]) -> Session:
+        session = self.store.add_session(
+            Session(
+                id=_new_id(),
+                title=str(d["title"]),
+                kind=SessionKind.SUB,
+                machine_id=str(d["machine_id"]),
+                parent_id=parent.id,
+                cwd=str(d["cwd"]),
+                permission_mode=parent.permission_mode,
+                status=SessionStatus.WAITING_INPUT,
+                created_at=now(),
+            )
+        )
+        self._publish_session(session)
+        brief = SUB_BRIEF.format(parent=parent.title, prompt=d["prompt"])
+        await self._start_turn(session, brief, {"from_session": parent.id, "kind": "brief"})
+        return self.get(session.id)
+
+    async def _deliver(self, session_id: str, text: str, meta: dict[str, Any]) -> None:
+        """Remet un message de claude-remote à une session : tout de suite si elle attend,
+        sinon à la fin de son tour."""
+        s = self.get(session_id)
+        if s.status in (SessionStatus.WAITING_INPUT, SessionStatus.ERROR):
+            await self._start_turn(s, text, meta)
+        elif s.status is not SessionStatus.DONE:
+            self._inbox.setdefault(session_id, []).append((text, meta))
+
+    async def drain(self) -> None:
+        """Attend la fin de tous les tours en cours (tests, arrêt propre)."""
+        while self._tasks:
+            await asyncio.gather(*list(self._tasks), return_exceptions=True)
+
+    # --- interne --------------------------------------------------------------------
+    def _open_principal(self) -> Session | None:
+        for s in self.store.list_sessions():
+            if s.kind is SessionKind.PRINCIPAL and (s.status in ACTIVE_STATUSES or s.status is SessionStatus.PAUSED):
+                return s
+        return None
+
+    async def _start_turn(self, session: Session, prompt: str, meta: dict[str, Any] | None = None) -> None:
+        machine = self.store.get_machine(session.machine_id)
+        assert machine is not None
+        runner = self.runner_for(machine)
+        resume: str | None
+        if session.sdk_session_id:
+            resume, fork = session.sdk_session_id, False
+        elif session.kind is SessionKind.FORK:
+            parent = self.get(session.parent_id or "")
+            resume, fork = parent.sdk_session_id, True  # premier tour d'un fork : copie de l'historique
+        else:
+            resume, fork = None, False
+
+        await self._emit(session.id, EventType.USER_MESSAGE, {"text": prompt, **(meta or {})})
+        session = self._set_status(session.id, SessionStatus.RUNNING)
+        req = TurnRequest(session=session, prompt=prompt, resume=resume, fork=fork, orchestrator=self)
+        task = asyncio.create_task(self._run_turn(runner, req))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _run_turn(self, runner: Runner, req: TurnRequest) -> None:
+        sid = req.session.id
+
+        async def emit(type_: EventType, payload: dict[str, Any]) -> None:
+            await self._emit(sid, type_, payload)
+
+        try:
+            sdk_id = await runner.run_turn(req, emit)
+        except Exception as exc:  # tout échec de l'exécuteur doit se voir dans l'interface
+            message = str(exc) or exc.__class__.__name__
+            await self._emit(sid, EventType.ERROR, {"message": message})
+            self._set_status(sid, SessionStatus.ERROR)
+            s = self.get(sid)
+            if s.kind is SessionKind.SUB and s.parent_id and not self.store.has_event(sid, EventType.RESULT):
+                await self._deliver(
+                    s.parent_id,
+                    f"La sous-session « {s.title} » ({s.machine_id}) a échoué : {message}",
+                    {"from_session": sid, "kind": "failed"},
+                )
+            await self._flush_inbox(sid)
+            return
+        self.store.update_session(sid, sdk_session_id=sdk_id)
+        # Une sous-session qui a renvoyé son résultat a fini son travail.
+        finished = req.session.kind is SessionKind.SUB and self.store.has_event(sid, EventType.RESULT)
+        self._set_status(sid, SessionStatus.DONE if finished else SessionStatus.WAITING_INPUT)
+        await self._flush_inbox(sid)
+
+    async def _flush_inbox(self, session_id: str) -> None:
+        pending = self._inbox.pop(session_id, [])
+        if not pending:
+            return
+        text = "\n\n".join(t for t, _ in pending)
+        meta = pending[0][1] if len(pending) == 1 else {"kind": "batch"}
+        await self._deliver(session_id, text, meta)
+
+    async def _emit(self, session_id: str, type_: EventType, payload: dict[str, Any]) -> None:
+        event = self.store.add_event(session_id, type_, payload)
+        self.bus.publish({"type": "event", "event": event.model_dump(mode="json")})
+
+    def _set_status(self, session_id: str, status: SessionStatus) -> Session:
+        session = self.store.update_session(session_id, status=status)
+        self._publish_session(session)
+        return session
+
+    def _publish_session(self, session: Session) -> None:
+        self.bus.publish({"type": "session", "session": session.model_dump(mode="json")})
+
+
+def _new_id() -> str:
+    return uuid.uuid4().hex[:12]
+
+
+def _title_from(prompt: str) -> str:
+    first = prompt.strip().splitlines()[0] if prompt.strip() else "Session"
+    return first if len(first) <= 60 else first[:59].rstrip() + "…"

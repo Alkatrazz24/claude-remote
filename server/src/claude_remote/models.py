@@ -1,0 +1,130 @@
+"""Types partagés : machines, sessions, événements."""
+
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Any
+
+from pydantic import BaseModel, Field
+
+
+class MachineRole(StrEnum):
+    CONTACT = "contact"  # nœud de contact : héberge l'app et la session principale
+    RELAY = "relay"  # relais : Claude Code piloté depuis le nœud de contact par SSH
+
+
+class SessionKind(StrEnum):
+    PRINCIPAL = "principal"  # l'orchestrateur, une seule active à la fois
+    SUB = "sub"  # sous-session : contexte neuf, rattachée à une session parente
+    FORK = "fork"  # fork : historique copié depuis la session parente
+    INDEPENDENT = "independent"  # hors de l'arbre
+
+
+class SessionStatus(StrEnum):
+    RUNNING = "running"  # Claude travaille
+    WAITING_APPROVAL = "waiting_approval"  # une commande attend l'accord de l'humain
+    WAITING_INPUT = "waiting_input"  # Claude a fini son tour, attend un message
+    PAUSED = "paused"
+    DONE = "done"
+    ERROR = "error"
+
+
+# Une session « vivante » occupe sa machine ; les autres sont closes ou en pause.
+ACTIVE_STATUSES = frozenset({SessionStatus.RUNNING, SessionStatus.WAITING_APPROVAL, SessionStatus.WAITING_INPUT})
+
+
+class EventType(StrEnum):
+    USER_MESSAGE = "user_message"
+    ASSISTANT_MESSAGE = "assistant_message"
+    TOOL = "tool"
+    TOOL_RESULT = "tool_result"
+    RESULT = "result"
+    STATUS = "status"
+    ERROR = "error"
+    LAUNCH_REQUEST = "launch_request"  # l'orchestrateur propose une sous-session, l'utilisateur décide
+    LAUNCH_DECISION = "launch_decision"  # décision de l'utilisateur sur une proposition
+
+
+class Machine(BaseModel):
+    id: str
+    name: str
+    role: MachineRole
+    ssh_target: str | None = None  # ex. « root@10.0.0.2 » ; vide pour le nœud de contact
+    claude_code_version: str | None = None
+
+
+class Session(BaseModel):
+    id: str
+    title: str
+    kind: SessionKind
+    machine_id: str
+    parent_id: str | None
+    cwd: str
+    permission_mode: str
+    status: SessionStatus
+    fork_point: int | None = None  # nombre d'événements du parent au moment du fork
+    sdk_session_id: str | None = None
+    created_at: str
+    updated_at: str | None = None  # dernière activité (événement ou changement d'état)
+
+
+class Event(BaseModel):
+    session_id: str
+    seq: int
+    type: EventType
+    payload: dict[str, Any] = Field(default_factory=dict)
+    created_at: str
+
+
+class MachineCreate(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    name: str = Field(min_length=1, max_length=64)
+    role: MachineRole = MachineRole.RELAY
+    ssh_target: str | None = Field(default=None, max_length=255)
+
+
+class SessionCreate(BaseModel):
+    kind: SessionKind
+    machine_id: str
+    prompt: str = Field(min_length=1, max_length=20_000)
+    title: str | None = Field(default=None, max_length=120)
+    parent_id: str | None = None
+    cwd: str = Field(default="/root", max_length=1024)
+    permission_mode: str = Field(default="default", pattern=r"^(default|plan|acceptEdits)$")
+
+
+class MessageCreate(BaseModel):
+    text: str = Field(min_length=1, max_length=20_000)
+
+
+class ForkCreate(BaseModel):
+    prompt: str | None = Field(default=None, max_length=20_000)
+    title: str | None = Field(default=None, max_length=120)
+
+
+class SessionNode(Session):
+    """Une session avec ses enfants, pour dessiner l'arbre."""
+
+    children: list[SessionNode] = Field(default_factory=list)
+
+
+class ApprovalDecision(StrEnum):
+    APPROVED = "approved"
+    DENIED = "denied"
+
+
+class Approval(BaseModel):
+    """Une demande d'accord. Jalon 4 : seulement le lancement d'une sous-session (kind « launch »)."""
+
+    id: int
+    session_id: str  # la session qui demande (l'orchestrateur)
+    kind: str
+    details: dict[str, Any]
+    decision: ApprovalDecision | None = None
+    created_session_id: str | None = None  # la sous-session lancée, si acceptée
+    created_at: str
+    decided_at: str | None = None
+
+
+class ApprovalAnswer(BaseModel):
+    decision: ApprovalDecision

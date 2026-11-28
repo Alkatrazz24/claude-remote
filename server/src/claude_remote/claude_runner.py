@@ -1,0 +1,244 @@
+"""Exécuteur réel : pilote Claude Code avec le Claude Agent SDK.
+
+Claude Code tourne sur cette machine avec le compte Claude de la personne qui s'y est
+connectée (`claude` puis `/login`). L'app ne lit, ne copie et ne transmet jamais ces
+identifiants : c'est Claude Code qui les utilise. Aucune clé d'API n'est employée.
+
+Jalon 2 : seuls les outils de LECTURE sont autorisés. Tout le reste (Bash, écriture
+de fichiers…) est refusé avec une explication, en attendant les demandes d'accord et
+le garde-fou du jalon 5.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import AsyncIterator, Callable, Mapping
+from typing import Any
+
+from claude_agent_sdk import (
+    AssistantMessage,
+    ClaudeAgentOptions,
+    HookContext,
+    HookMatcher,
+    PermissionResultAllow,
+    PermissionResultDeny,
+    ResultMessage,
+    SystemMessage,
+    TextBlock,
+    ToolPermissionContext,
+    ToolResultBlock,
+    ToolUseBlock,
+    UserMessage,
+    create_sdk_mcp_server,
+    query,
+    tool,
+)
+
+from .models import EventType, SessionKind
+from .runner import (
+    LIST_SESSIONS,
+    RETURN_RESULT,
+    START_SUBSESSION,
+    TOOL_SERVER,
+    Emit,
+    RunnerError,
+    TurnRequest,
+    call_tool,
+    tools_for,
+)
+
+# Outils qui ne modifient rien. Le reste attend le jalon 5 (garde-fou + accord de l'utilisateur).
+READ_ONLY_TOOLS = frozenset({"Read", "Glob", "Grep", "TodoWrite"})
+
+# Variables qui feraient passer Claude Code sur une clé d'API facturée au lieu de l'abonnement.
+API_KEY_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+
+MAX_OUTPUT = 4000  # caractères de sortie d'outil gardés dans l'historique
+
+# Les outils de claude-remote donnés à Claude (jalon 4), selon le type de session.
+TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
+    START_SUBSESSION: (
+        "Propose à l'utilisateur de lancer une sous-session Claude Code sur une machine du cluster, avec une consigne "
+        "courte. Rien n'est lancé sans son accord. Le résultat de la sous-session te sera transmis plus tard "
+        "dans cette conversation : termine ton tour après l'appel.",
+        {
+            "type": "object",
+            "properties": {
+                "machine_id": {"type": "string", "description": "machine cible (voir list_sessions)"},
+                "prompt": {"type": "string", "description": "consigne autonome pour la sous-session"},
+                "title": {"type": "string", "description": "titre court"},
+                "cwd": {"type": "string", "description": "dossier de travail (facultatif)"},
+            },
+            "required": ["machine_id", "prompt", "title"],
+        },
+    ),
+    LIST_SESSIONS: (
+        "Liste les machines et les sessions de claude-remote avec leur état.",
+        {"type": "object", "properties": {}},
+    ),
+    RETURN_RESULT: (
+        "Renvoie ton résultat à la session principale qui t'a lancée. Une seule fois, quand tu as fini.",
+        {
+            "type": "object",
+            "properties": {"summary": {"type": "string", "description": "résumé court du résultat"}},
+            "required": ["summary"],
+        },
+    ),
+}
+
+ROLE_PROMPT = {
+    SessionKind.PRINCIPAL: (
+        "Tu es la session principale (l'orchestrateur) de claude-remote, l'outil d'administration du cluster. "
+        "Pour confier une tâche à une machine, utilise l'outil start_subsession : l'utilisateur doit accepter "
+        "chaque lancement. list_sessions donne les machines et les sessions en cours."
+    ),
+    SessionKind.SUB: (
+        "Tu es une sous-session de claude-remote lancée par l'orchestrateur. Quand tu as fini, appelle une "
+        "seule fois return_result avec un résumé court."
+    ),
+}
+
+
+def mcp_name(name: str) -> str:
+    return f"mcp__{TOOL_SERVER}__{name}"
+
+
+QueryFn = Callable[..., AsyncIterator[Any]]
+
+
+def api_key_in_env(env: Mapping[str, str] | None = None) -> str | None:
+    source: Mapping[str, str] = os.environ if env is None else env
+    return next((v for v in API_KEY_VARS if source.get(v)), None)
+
+
+class ClaudeRunner:
+    def __init__(self, query_fn: QueryFn = query, cli_path: str | None = None, model: str | None = None) -> None:
+        self._query = query_fn
+        self._cli_path = cli_path
+        self._model = model
+
+    def sdk_tools(self, req: TurnRequest) -> list[Any]:
+        """Les outils de claude-remote que ce type de session peut utiliser."""
+        orch = req.orchestrator
+        names = tools_for(req.session.kind) if orch is not None else ()
+
+        def make(name: str) -> Any:
+            description, schema = TOOL_SPECS[name]
+
+            async def handler(args: dict[str, Any]) -> dict[str, Any]:
+                assert orch is not None
+                text = await call_tool(orch, req.session, name, dict(args))
+                return {"content": [{"type": "text", "text": text}]}
+
+            return tool(name, description, schema)(handler)
+
+        return [make(n) for n in names]
+
+    def tool_server(self, req: TurnRequest) -> dict[str, Any]:
+        """Serveur MCP en mémoire qui porte ces outils (aucun serveur s'il n'y en a pas)."""
+        tools = self.sdk_tools(req)
+        return {TOOL_SERVER: create_sdk_mcp_server(TOOL_SERVER, tools=tools)} if tools else {}
+
+    def allowed(self, req: TurnRequest) -> frozenset[str]:
+        own = tools_for(req.session.kind) if req.orchestrator is not None else ()
+        return READ_ONLY_TOOLS | {mcp_name(n) for n in own}
+
+    def options(self, req: TurnRequest, can_use_tool: Any, pre_tool_use: Any) -> ClaudeAgentOptions:
+        mode = req.session.permission_mode
+        if mode == "acceptEdits":
+            # acceptEdits approuverait les écritures avant notre contrôle : pas avant le jalon 5.
+            mode = "default"
+        role = ROLE_PROMPT.get(req.session.kind)
+        return ClaudeAgentOptions(
+            mcp_servers=self.tool_server(req),
+            system_prompt={"type": "preset", "preset": "claude_code", "append": role} if role else None,
+            cwd=req.session.cwd,
+            permission_mode=mode,  # type: ignore[arg-type]
+            resume=req.resume,
+            fork_session=req.fork,
+            can_use_tool=can_use_tool,
+            # Le rappel can_use_tool ne voit pas tout : Claude Code accepte seul certaines commandes Bash
+            # qu'il juge sans risque (relevé avec Claude Code 2.1.319). Le hook PreToolUse, lui, passe
+            # avant toute décision : c'est lui qui fait foi. on_failure="block" : un hook en échec bloque.
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[pre_tool_use], on_failure="block")]},
+            # Pas de réglages du disque : aucune règle « allow » ni hook ne contourne notre contrôle.
+            setting_sources=[],
+            cli_path=self._cli_path,
+            model=self._model,
+        )
+
+    async def run_turn(self, req: TurnRequest, emit: Emit) -> str:
+        if (var := api_key_in_env()) is not None:
+            raise RunnerError(f"{var} est défini : claude-remote n'utilise que l'abonnement, jamais une clé d'API")
+
+        async def refuse(tool_name: str, tool_input: dict[str, Any]) -> str:
+            reason = (
+                f"{tool_name} refusé : claude-remote n'autorise encore que la lecture "
+                "(les demandes d'accord arrivent au jalon 5)."
+            )
+            await emit(EventType.TOOL, {"name": tool_name, "input": tool_input, "denied": True, "reason": reason})
+            return reason
+
+        allowed = self.allowed(req)
+
+        async def pre_tool_use(hook_input: Any, _tool_use_id: str | None, _ctx: HookContext) -> dict[str, Any]:
+            tool_name = str(hook_input.get("tool_name", ""))
+            if tool_name in allowed:
+                return {}  # pas d'avis : la suite normale s'applique
+            reason = await refuse(tool_name, dict(hook_input.get("tool_input") or {}))
+            return {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": reason,
+                }
+            }
+
+        async def can_use_tool(
+            tool_name: str, tool_input: dict[str, Any], _ctx: ToolPermissionContext
+        ) -> PermissionResultAllow | PermissionResultDeny:
+            # Seconde barrière, si jamais un outil passait le hook.
+            if tool_name in allowed:
+                return PermissionResultAllow()
+            return PermissionResultDeny(message=await refuse(tool_name, tool_input))
+
+        sdk_id: str | None = None
+        async for msg in self._query(prompt=req.prompt, options=self.options(req, can_use_tool, pre_tool_use)):
+            if isinstance(msg, SystemMessage):
+                if msg.subtype == "init" and isinstance(msg.data.get("session_id"), str):
+                    sdk_id = msg.data["session_id"]
+            elif isinstance(msg, AssistantMessage):
+                if msg.parent_tool_use_id:  # messages internes d'un sous-agent : pas dans le fil
+                    continue
+                for block in msg.content:
+                    if isinstance(block, TextBlock) and block.text.strip():
+                        await emit(EventType.ASSISTANT_MESSAGE, {"text": block.text})
+                    elif isinstance(block, ToolUseBlock):
+                        await emit(EventType.TOOL, {"id": block.id, "name": block.name, "input": block.input})
+            elif isinstance(msg, UserMessage) and isinstance(msg.content, list):
+                for block in msg.content:
+                    if isinstance(block, ToolResultBlock):
+                        await emit(
+                            EventType.TOOL_RESULT,
+                            {
+                                "tool_use_id": block.tool_use_id,
+                                "output": _text(block.content)[:MAX_OUTPUT],
+                                "is_error": bool(block.is_error),
+                            },
+                        )
+            elif isinstance(msg, ResultMessage):
+                sdk_id = msg.session_id or sdk_id
+                if msg.is_error:
+                    detail = "; ".join(msg.errors or []) or msg.result or msg.subtype
+                    raise RunnerError(f"Claude Code a échoué : {detail}")
+        if sdk_id is None:
+            raise RunnerError("Claude Code s'est arrêté sans renvoyer de session (est-il connecté ? lance `claude`)")
+        return sdk_id
+
+
+def _text(content: str | list[dict[str, Any]] | None) -> str:
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    return "\n".join(str(part.get("text", "")) for part in content if isinstance(part, dict))

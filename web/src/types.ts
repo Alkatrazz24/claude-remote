@@ -1,0 +1,72 @@
+// Miroir des modèles du serveur (claude_remote/models.py).
+
+export type MachineRole = "contact" | "relay";
+export type SessionKind = "principal" | "sub" | "fork" | "independent";
+export type SessionStatus = "running" | "waiting_approval" | "waiting_input" | "paused" | "done" | "error";
+export type EventType =
+  | "user_message"
+  | "assistant_message"
+  | "tool"
+  | "tool_result"
+  | "result"
+  | "status"
+  | "error"
+  | "launch_request"
+  | "launch_decision";
+export type PermissionMode = "default" | "plan" | "acceptEdits";
+
+export interface Machine {
+  id: string;
+  name: string;
+  role: MachineRole;
+  ssh_target: string | null;
+  claude_code_version: string | null;
+}
+
+export interface Session {
+  id: string;
+  title: string;
+  kind: SessionKind;
+  machine_id: string;
+  parent_id: string | null;
+  cwd: string;
+  permission_mode: PermissionMode;
+  status: SessionStatus;
+  fork_point: number | null;
+  sdk_session_id: string | null;
+  created_at: string;
+  updated_at: string | null;
+}
+
+export interface SessionEvent {
+  session_id: string;
+  seq: number;
+  type: EventType;
+  payload: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface SessionCreate {
+  kind: SessionKind;
+  machine_id: string;
+  prompt: string;
+  parent_id?: string | null;
+  cwd?: string;
+  permission_mode?: PermissionMode;
+  title?: string;
+}
+
+export type LiveMessage = { type: "session"; session: Session } | { type: "event"; event: SessionEvent };
+
+export const ACTIVE: ReadonlySet<SessionStatus> = new Set(["running", "waiting_approval", "waiting_input"]);
+
+export interface Approval {
+  id: number;
+  session_id: string;
+  kind: string;
+  details: Record<string, unknown>;
+  decision: "approved" | "denied" | null;
+  created_session_id: string | null;
+  created_at: string;
+  decided_at: string | null;
+}

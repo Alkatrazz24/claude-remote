@@ -1,0 +1,271 @@
+"""Stockage SQLite : machines, sessions, événements, demandes d'accord.
+
+Un seul fichier, facile à sauvegarder. Aucun identifiant de connexion Claude n'y est
+jamais écrit : ils restent dans le stockage de Claude Code sur chaque machine.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from .models import (
+    Approval,
+    ApprovalDecision,
+    Event,
+    EventType,
+    Machine,
+    MachineRole,
+    Session,
+    SessionKind,
+    SessionStatus,
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS machines (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    role TEXT NOT NULL,
+    ssh_target TEXT,
+    claude_code_version TEXT,
+    last_seen TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    machine_id TEXT NOT NULL REFERENCES machines(id),
+    parent_id TEXT REFERENCES sessions(id),
+    cwd TEXT NOT NULL,
+    permission_mode TEXT NOT NULL,
+    status TEXT NOT NULL,
+    fork_point INTEGER,
+    sdk_session_id TEXT,
+    created_at TEXT NOT NULL,
+    updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS sessions_parent ON sessions(parent_id);
+CREATE TABLE IF NOT EXISTS events (
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    seq INTEGER NOT NULL,
+    type TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, seq)
+);
+CREATE TABLE IF NOT EXISTS approvals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(id),
+    command TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    decision TEXT,
+    decided_by TEXT,
+    decided_at TEXT,
+    created_at TEXT NOT NULL
+);
+"""
+
+
+def now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+class Store:
+    def __init__(self, path: str | Path = ":memory:") -> None:
+        self._db = sqlite3.connect(str(path), check_same_thread=False)
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("PRAGMA foreign_keys = ON")
+        if str(path) != ":memory:":
+            self._db.execute("PRAGMA journal_mode = WAL")
+        self._db.executescript(SCHEMA)
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(sessions)")}
+        if "updated_at" not in cols:  # base créée avant le jalon 3
+            self._db.execute("ALTER TABLE sessions ADD COLUMN updated_at TEXT")
+        cols = {r["name"] for r in self._db.execute("PRAGMA table_info(approvals)")}
+        for col in ("kind TEXT NOT NULL DEFAULT 'tool'", "created_session_id TEXT"):  # jalon 4
+            if col.split()[0] not in cols:
+                self._db.execute(f"ALTER TABLE approvals ADD COLUMN {col}")
+        self._lock = threading.Lock()
+
+    def close(self) -> None:
+        self._db.close()
+
+    # --- machines -------------------------------------------------------------------
+    def add_machine(self, m: Machine) -> Machine:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO machines (id, name, role, ssh_target, claude_code_version) VALUES (?, ?, ?, ?, ?)",
+                (m.id, m.name, m.role.value, m.ssh_target, m.claude_code_version),
+            )
+        return m
+
+    def get_machine(self, machine_id: str) -> Machine | None:
+        row = self._db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
+        return _machine(row) if row else None
+
+    def list_machines(self) -> list[Machine]:
+        rows = self._db.execute("SELECT * FROM machines ORDER BY role, id").fetchall()
+        return [_machine(r) for r in rows]
+
+    # --- sessions -------------------------------------------------------------------
+    def add_session(self, s: Session) -> Session:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO sessions (id, title, kind, machine_id, parent_id, cwd, permission_mode, status,"
+                " fork_point, sdk_session_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    s.id,
+                    s.title,
+                    s.kind.value,
+                    s.machine_id,
+                    s.parent_id,
+                    s.cwd,
+                    s.permission_mode,
+                    s.status.value,
+                    s.fork_point,
+                    s.sdk_session_id,
+                    s.created_at,
+                    s.updated_at or s.created_at,
+                ),
+            )
+        return s
+
+    def get_session(self, session_id: str) -> Session | None:
+        row = self._db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        return _session(row) if row else None
+
+    def list_sessions(self) -> list[Session]:
+        rows = self._db.execute("SELECT * FROM sessions ORDER BY created_at, rowid").fetchall()
+        return [_session(r) for r in rows]
+
+    def update_session(self, session_id: str, **fields: Any) -> Session:
+        allowed = {"status", "sdk_session_id", "title"}
+        unknown = set(fields) - allowed
+        if unknown:
+            raise ValueError(f"champs non modifiables : {sorted(unknown)}")
+        values = {k: (v.value if isinstance(v, SessionStatus) else v) for k, v in fields.items()}
+        values["updated_at"] = now()
+        sets = ", ".join(f"{k} = ?" for k in values)
+        with self._lock, self._db:
+            self._db.execute(f"UPDATE sessions SET {sets} WHERE id = ?", (*values.values(), session_id))
+        s = self.get_session(session_id)
+        if s is None:
+            raise KeyError(session_id)
+        return s
+
+    # --- événements -----------------------------------------------------------------
+    def add_event(self, session_id: str, type_: EventType, payload: dict[str, Any]) -> Event:
+        created = now()
+        with self._lock, self._db:
+            row = self._db.execute(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE session_id = ?", (session_id,)
+            ).fetchone()
+            seq = int(row[0])
+            self._db.execute(
+                "INSERT INTO events (session_id, seq, type, payload, created_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, seq, type_.value, json.dumps(payload, ensure_ascii=False), created),
+            )
+            self._db.execute("UPDATE sessions SET updated_at = ? WHERE id = ?", (created, session_id))
+        return Event(session_id=session_id, seq=seq, type=type_, payload=payload, created_at=created)
+
+    def list_events(self, session_id: str, after: int = 0) -> list[Event]:
+        rows = self._db.execute(
+            "SELECT * FROM events WHERE session_id = ? AND seq > ? ORDER BY seq", (session_id, after)
+        ).fetchall()
+        return [
+            Event(
+                session_id=r["session_id"],
+                seq=r["seq"],
+                type=EventType(r["type"]),
+                payload=json.loads(r["payload"]),
+                created_at=r["created_at"],
+            )
+            for r in rows
+        ]
+
+    def count_events(self, session_id: str) -> int:
+        row = self._db.execute("SELECT COUNT(*) FROM events WHERE session_id = ?", (session_id,)).fetchone()
+        return int(row[0])
+
+    def has_event(self, session_id: str, type_: EventType) -> bool:
+        row = self._db.execute(
+            "SELECT 1 FROM events WHERE session_id = ? AND type = ? LIMIT 1", (session_id, type_.value)
+        ).fetchone()
+        return row is not None
+
+    # --- demandes d'accord ----------------------------------------------------------
+    def add_approval(self, session_id: str, kind: str, details: dict[str, Any]) -> Approval:
+        created = now()
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT INTO approvals (session_id, kind, command, reason, created_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, kind, json.dumps(details, ensure_ascii=False), kind, created),
+            )
+        approval = self.get_approval(int(cur.lastrowid or 0))
+        assert approval is not None
+        return approval
+
+    def get_approval(self, approval_id: int) -> Approval | None:
+        row = self._db.execute("SELECT * FROM approvals WHERE id = ?", (approval_id,)).fetchone()
+        return _approval(row) if row else None
+
+    def list_approvals(self, pending_only: bool = False) -> list[Approval]:
+        sql = "SELECT * FROM approvals" + (" WHERE decision IS NULL" if pending_only else "") + " ORDER BY id"
+        return [_approval(r) for r in self._db.execute(sql).fetchall()]
+
+    def decide_approval(self, approval_id: int, decision: ApprovalDecision, by: str = "admin") -> Approval | None:
+        """Enregistre la décision, une seule fois : renvoie None si elle était déjà prise."""
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "UPDATE approvals SET decision = ?, decided_by = ?, decided_at = ? WHERE id = ? AND decision IS NULL",
+                (decision.value, by, now(), approval_id),
+            )
+        return self.get_approval(approval_id) if cur.rowcount else None
+
+    def set_approval_session(self, approval_id: int, session_id: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("UPDATE approvals SET created_session_id = ? WHERE id = ?", (session_id, approval_id))
+
+
+def _approval(r: sqlite3.Row) -> Approval:
+    return Approval(
+        id=r["id"],
+        session_id=r["session_id"],
+        kind=r["kind"],
+        details=json.loads(r["command"]),
+        decision=ApprovalDecision(r["decision"]) if r["decision"] else None,
+        created_session_id=r["created_session_id"],
+        created_at=r["created_at"],
+        decided_at=r["decided_at"],
+    )
+
+
+def _machine(r: sqlite3.Row) -> Machine:
+    return Machine(
+        id=r["id"],
+        name=r["name"],
+        role=MachineRole(r["role"]),
+        ssh_target=r["ssh_target"],
+        claude_code_version=r["claude_code_version"],
+    )
+
+
+def _session(r: sqlite3.Row) -> Session:
+    return Session(
+        id=r["id"],
+        title=r["title"],
+        kind=SessionKind(r["kind"]),
+        machine_id=r["machine_id"],
+        parent_id=r["parent_id"],
+        cwd=r["cwd"],
+        permission_mode=r["permission_mode"],
+        status=SessionStatus(r["status"]),
+        fork_point=r["fork_point"],
+        sdk_session_id=r["sdk_session_id"],
+        created_at=r["created_at"],
+        updated_at=r["updated_at"] or r["created_at"],
+    )

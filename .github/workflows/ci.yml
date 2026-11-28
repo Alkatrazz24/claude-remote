@@ -1,0 +1,87 @@
+name: ci
+
+# Tests et qualité de claude-remote (serveur et interface). Le faux Claude rejoue des
+# scénarios : rien n'est envoyé à Anthropic, aucun secret n'est nécessaire.
+on:
+  push:
+    branches: ["main", "claude/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances (versions verrouillées)
+        run: uv sync --locked
+
+      - name: Style (Ruff)
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Typage (mypy)
+        run: uv run mypy
+
+      - name: Tests (pytest, faux Claude)
+        run: uv run pytest -q
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Dépendances (versions verrouillées)
+        run: |
+          npm ci
+          uv sync --locked --project ../server
+
+      - name: Style (ESLint) et typage (TypeScript)
+        run: |
+          npm run lint
+          npm run typecheck
+
+      - name: Tests des composants (Vitest)
+        run: npm test
+
+      - name: Construction de l'interface
+        run: npm run build
+
+      - name: Navigateur pour les tests de bout en bout
+        run: npx playwright install --with-deps chromium
+
+      - name: Tests de bout en bout (Playwright, faux Claude)
+        run: npx playwright test
+
+      - name: Rapport Playwright en cas d'échec
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+          retention-days: 7
