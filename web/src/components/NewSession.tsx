@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { api } from "../api";
 import { MODE, machineColor, machineType } from "../labels";
-import { ACTIVE, type Machine, type PermissionMode, type Session, type SessionKind } from "../types";
+import { ACTIVE, type Machine, type PermissionMode, type Reglages, type Session, type SessionKind } from "../types";
+
+const MODELES = ["opus", "sonnet", "haiku"];
+const EFFORTS: NonNullable<Reglages["effort"]>[] = ["low", "medium", "high", "xhigh", "max"];
 
 interface Props {
   machines: Machine[];
@@ -61,6 +64,8 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
   const [mode, setMode] = useState<PermissionMode>("default");
   const [prompt, setPrompt] = useState("");
   const [onNode, setOnNode] = useState(false);
+  const [reglages, setReglages] = useState<Reglages>({ model: null, effort: null, consignes: null, atelier: true });
+  const regle = (r: Partial<Reglages>) => setReglages((x) => ({ ...x, ...r }));
   const [steps, setSteps] = useState<{ label: string; state: "" | "cur" | "ok" }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -71,6 +76,19 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
   const serveur = !isFork && machine?.kind === "noeud" ? machines.find((m) => m.id === machine.parent_id) : undefined;
   const viaServeur = serveur !== undefined && !onNode;
   const active = (id: string) => sessions.filter((s) => s.machine_id === id && ACTIVE.has(s.status)).length;
+
+  const [busy, setBusy] = useState(false);
+  async function principale() {
+    setBusy(true);
+    setError(null);
+    try {
+      onCreated(await api.principal({ reglages }));
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function start() {
     if (!prompt.trim()) {
@@ -107,6 +125,7 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
       cwd,
       permission_mode: mode,
       ...(serveur && onNode ? { on_node: true } : {}),
+      ...(isFork ? {} : { reglages }),
     });
     try {
       // La séquence avance à son rythme pendant que le serveur crée la session.
@@ -130,6 +149,17 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
         </div>
       </div>
       <div className="pad">
+        {!principal && (
+          <div className="later">
+            <p>
+              <b>Pas de session principale.</b> Elle reste ouverte sur le nœud de contact, reçoit tes demandes et lance les
+              autres sessions.
+            </p>
+            <button className="btn primary" type="button" disabled={busy} onClick={() => void principale()}>
+              Mettre en place la session principale
+            </button>
+          </div>
+        )}
         <form
           className="form"
           onSubmit={(e) => {
@@ -204,6 +234,40 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
                 </option>
               ))}
             </select>
+            <label htmlFor="f-model">Modèle</label>
+            <select id="f-model" value={reglages.model ?? ""} disabled={isFork} onChange={(e) => regle({ model: e.target.value || null })}>
+              <option value="">par défaut</option>
+              {MODELES.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <label htmlFor="f-effort">Effort</label>
+            <select
+              id="f-effort"
+              value={reglages.effort ?? ""}
+              disabled={isFork}
+              onChange={(e) => regle({ effort: (e.target.value || null) as Reglages["effort"] })}
+            >
+              <option value="">par défaut</option>
+              {EFFORTS.map((m) => (
+                <option key={m}>{m}</option>
+              ))}
+            </select>
+            <label htmlFor="f-consignes">Consignes</label>
+            <textarea
+              id="f-consignes"
+              rows={2}
+              maxLength={10000}
+              disabled={isFork}
+              placeholder="Ajoutées au prompt de la session. Ex. : ne touche pas à store-03."
+              value={reglages.consignes ?? ""}
+              onChange={(e) => regle({ consignes: e.target.value || null })}
+            />
+            <span />
+            <label className="inline">
+              <input type="checkbox" checked={reglages.atelier} disabled={isFork} onChange={(e) => regle({ atelier: e.target.checked })} />
+              Charger les agents, skills et CLAUDE.md de la machine
+            </label>
             <label htmlFor="f-first">Premier message</label>
             <textarea id="f-first" rows={3} value={prompt} onChange={(e) => setPrompt(e.target.value)} />
           </div>

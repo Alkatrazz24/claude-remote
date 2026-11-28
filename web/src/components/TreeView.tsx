@@ -3,6 +3,7 @@ import { api } from "../api";
 import { KIND, hhmm, machineColor } from "../labels";
 import { ROW, lanePath, layoutTree, rowY } from "../tree";
 import type { Machine, Session } from "../types";
+import { Activite } from "./Activite";
 import { MachineTag, Pill, useToast } from "./bits";
 
 interface Props {
@@ -173,6 +174,9 @@ function Detail({ s, sessions, machines, onCreated }: { s: Session; sessions: Se
             </span>
           </>
         )}
+      </div>
+      <Activite s={s} />
+      <div className="kv">
         <span />
         <span className="row">
           <a className="btn primary small" href={`#/session/${s.id}`}>
