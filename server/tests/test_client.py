@@ -23,7 +23,15 @@ from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed
 
 from claude_remote.app import create_app
-from claude_remote.client import Client, Etat, Serveur, commande_tunnel, create_client_app, parse_serveur
+from claude_remote.client import (
+    Client,
+    Etat,
+    Serveur,
+    commande_ssh,
+    commande_tunnel,
+    create_client_app,
+    parse_serveur,
+)
 from claude_remote.manager import SessionManager
 from claude_remote.models import Machine, MachineRole
 from claude_remote.runner import demo_runner
@@ -137,6 +145,13 @@ def test_parse_serveur() -> None:
         Client([parse_serveur("a=root@a"), parse_serveur("a=root@b")])
 
 
+def test_commande_ssh() -> None:
+    assert commande_ssh("ssh -i ~/.ssh/cle", windows=False) == ["ssh", "-i", "~/.ssh/cle"]
+    cle = r"C:\Users\moi\.ssh\id_ed25519"
+    assert commande_ssh(f"ssh -i {cle}", windows=True) == ["ssh", "-i", cle]
+    assert commande_ssh(r'ssh -i "C:\Mes clés\id"', windows=True) == ["ssh", "-i", r"C:\Mes clés\id"]
+
+
 def test_commande_tunnel() -> None:
     cmd = commande_tunnel(["ssh", "-i", "cle"], Serveur(id="a", cible="root@10.0.0.1"), 41000)
     assert cmd[:3] == ["ssh", "-i", "cle"]
@@ -202,7 +217,8 @@ async def test_flux_en_direct(poste: str) -> None:
 
 async def test_interface_par_serveur(poste: str) -> None:
     async with httpx.AsyncClient(base_url=poste) as h:
-        assert (await h.get("/")).headers["location"] == "/s/a/"
+        assert "claude-remote" in (await h.get("/")).text  # l'écran « Serveurs »
+        assert (await h.get("/assets/app.js")).text == "console.log('ok')"
         assert "claude-remote" in (await h.get("/s/b/")).text
         assert (await h.get("/s/b/assets/app.js")).text == "console.log('ok')"
         assert "claude-remote" in (await h.get("/s/b/session/abc")).text  # chemin inconnu : l'interface

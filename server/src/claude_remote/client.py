@@ -6,6 +6,7 @@ que sur sa boucle locale), ou parle directement à une adresse `http://…` (ré
 Il sert ensuite l'interface en local et fait suivre chaque appel vers le bon serveur :
 
 - `/s/<serveur>/api/…` et `/s/<serveur>/ws` : l'API et le flux en direct de ce serveur ;
+- `/` : l'écran « Serveurs » de l'interface ;
 - `/s/<serveur>/` : l'interface, qui parle alors à ce serveur ;
 - `/client/serveurs` : la liste des serveurs et leur état.
 
@@ -17,7 +18,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import os
 import re
+import shlex
 import socket
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
@@ -29,6 +32,7 @@ import httpx
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.requests import Request
 from fastapi.responses import FileResponse, RedirectResponse, Response
+from fastapi.staticfiles import StaticFiles
 from websockets.asyncio.client import connect as ws_connect
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
@@ -83,6 +87,14 @@ def port_libre() -> int:
         sock.bind(("127.0.0.1", 0))
         port: int = sock.getsockname()[1]
         return port
+
+
+def commande_ssh(texte: str, windows: bool = os.name == "nt") -> list[str]:
+    """`--ssh "ssh -i ~/.ssh/cle"` découpé en arguments. Sous Windows, les `\\` des chemins restent tels
+    quels (`C:\\Users\\…`) et seuls les guillemets autour d'un mot sont retirés."""
+    if not windows:
+        return shlex.split(texte)
+    return [m.strip('"') for m in shlex.split(texte, posix=False)]
 
 
 def commande_tunnel(ssh: list[str], s: Serveur, port_local: int) -> list[str]:
@@ -299,10 +311,7 @@ def create_client_app(client: Client, web_dir: str | Path | None = None) -> Fast
             client.get(sid)
             return RedirectResponse(f"/s/{sid}/")
 
-    @app.get("/", include_in_schema=False)
-    async def accueil() -> Response:
-        # En attendant l'écran « Serveurs » : le premier serveur s'ouvre directement.
-        premier = next(iter(client.serveurs))
-        return RedirectResponse(f"/s/{premier}/")
-
+        # À la racine, l'interface montre l'écran « Serveurs ». Monté en dernier : les routes ci-dessus
+        # gardent la priorité.
+        app.mount("/", StaticFiles(directory=web, html=True), name="web")
     return app

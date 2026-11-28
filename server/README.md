@@ -39,9 +39,11 @@ tombe, avec une attente croissante jusqu'à une minute), soit `http://hôte:port
 | `/client/serveurs` | état de chaque serveur (`connexion`, `connecte`, `injoignable`), version, mot de passe demandé ou non |
 | `/s/{id}/api/…` | l'API de ce serveur, relayée telle quelle (en-tête `Authorization` compris) |
 | `/s/{id}/ws` | le flux en direct de ce serveur |
+| `/` | l'écran « Serveurs » de l'interface |
 | `/s/{id}/` | l'interface, qui parle alors à ce serveur |
 
-Options : `--port` (8780), `--port-distant` (8790), `--ssh` (ex. `"ssh -i ~/.ssh/cle"`), `--web`.
+Options : `--port` (8780), `--port-distant` (8790), `--ssh` (ex. `"ssh -i ~/.ssh/cle"`, chemins Windows
+`C:\…` acceptés), `--web`.
 Le client n'a pas de base ni de mot de passe à lui et n'écoute que sur `127.0.0.1`.
 
 ## Garde-fou et demandes d'accord

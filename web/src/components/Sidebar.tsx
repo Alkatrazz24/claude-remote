@@ -1,3 +1,4 @@
+import { BASE } from "../api";
 import { machineColor } from "../labels";
 import type { Live } from "../state";
 import { treeOrder } from "../tree";
@@ -18,7 +19,13 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
     <aside>
       <div className="brand">
         <i>&gt;</i>claude-remote
+        {BASE && <span className="mono"> · {BASE.slice(3)}</span>}
       </div>
+      {BASE && (
+        <a className="back" href="/">
+          ← Tous les serveurs
+        </a>
+      )}
       <a className="newsess" href="#/nouvelle" {...current("nouvelle")}>
         <span aria-hidden="true">+</span>Nouvelle session
       </a>

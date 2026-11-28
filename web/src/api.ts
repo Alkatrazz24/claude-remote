@@ -7,9 +7,15 @@ export function basePath(pathname: string = location.pathname): string {
   return m ? `/s/${m[1]}` : "";
 }
 
-const BASE = basePath();
-// Un mot de passe par serveur : derrière le mode client, tous les serveurs partagent la même origine.
-const TOKEN_KEY = BASE ? `claude-remote-token:${BASE.slice(3)}` : "claude-remote-token";
+export const BASE = basePath();
+
+/** Clé du mot de passe d'un serveur. Derrière le mode client, tous les serveurs partagent la même origine :
+ * chacun a donc la sienne. */
+export function tokenKey(serveur?: string): string {
+  return serveur ? `claude-remote-token:${serveur}` : "claude-remote-token";
+}
+
+const TOKEN_KEY = tokenKey(BASE ? BASE.slice(3) : undefined);
 
 export function getToken(): string | null {
   try {

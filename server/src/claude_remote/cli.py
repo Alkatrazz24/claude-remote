@@ -185,17 +185,15 @@ def _serve(args: argparse.Namespace) -> int:
 
 
 def _client(args: argparse.Namespace) -> int:
-    import shlex
-
     import uvicorn
 
-    from .client import Client, create_client_app, parse_serveur
+    from .client import Client, commande_ssh, create_client_app, parse_serveur
 
     if not args.serveur:
         print("Indique au moins un serveur : --serveur cluster-a=root@10.0.0.1", file=sys.stderr)
         return 2
     try:
-        client = Client([parse_serveur(spec, args.port_distant) for spec in args.serveur], shlex.split(args.ssh))
+        client = Client([parse_serveur(spec, args.port_distant) for spec in args.serveur], commande_ssh(args.ssh))
     except ValueError as exc:
         print(f"--serveur : {exc}", file=sys.stderr)
         return 2
