@@ -226,3 +226,20 @@ export interface ResultatInstallation {
   ok: boolean;
   erreur: string | null;
 }
+
+// --- Agents communs et variantes par serveur ---
+export interface Variante {
+  serveur: string;
+  consignes: string;
+  /** Posée aussi sur les nœuds du serveur. */
+  noeuds: boolean;
+  maj: string | null;
+}
+
+export interface AgentCommun {
+  nom: string;
+  description: string;
+  version: string | null;
+  contenu: string;
+  variantes: Variante[];
+}

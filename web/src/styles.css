@@ -295,3 +295,23 @@ a.btn.primary { color: var(--panel) }
 .cov { height: 5px; border-radius: 3px; background: var(--panel-2); overflow: hidden; width: 70px }
 .cov span { display: block; height: 100%; background: var(--accent); transition: width var(--dur-state) var(--ease-out) }
 .detail { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); font-size: .84rem }
+.agents { display: grid; gap: 16px; grid-template-columns: minmax(200px, 260px) 1fr; margin-top: 14px }
+@media (max-width: 760px) { .agents { grid-template-columns: 1fr } }
+.ag-list { display: flex; flex-direction: column; gap: 6px }
+.ag-item { text-align: left; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); padding: 9px 11px; font: inherit; color: var(--fg); cursor: pointer; display: flex; flex-direction: column; gap: 3px }
+.ag-item small { color: var(--muted); font-size: .78rem }
+.ag-item.on { border-color: var(--accent); background: var(--accent-soft) }
+.ovb { font-size: .7rem; font-family: var(--f-mono); border-left: 3px solid var(--c, var(--accent)); padding: 0 6px; background: var(--panel-2); border-radius: 3px }
+.ag-edit { border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0 }
+.ag-edit h2 { margin: 0; font-size: 1.05rem }
+.ag-edit .note { margin: 0 }
+.ag-edit .field { text-align: left; align-items: stretch; display: flex; flex-direction: column; gap: 4px; font-size: .82rem; color: var(--muted) }
+.ag-edit textarea { border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font: inherit; font-size: .86rem; color: var(--fg); background: var(--panel); resize: vertical; width: 100%; box-sizing: border-box }
+.ag-edit textarea.mono { font-family: var(--f-mono); font-size: .8rem }
+.acts.start { justify-content: flex-start }
+.fchip.ghost { border-style: dashed }
+.herite pre { white-space: pre-wrap; font-size: .78rem; background: var(--panel-2); border-radius: 7px; padding: 8px 10px; max-height: 220px; overflow: auto; margin: 6px 0 0 }
+.herite summary { cursor: pointer; font-size: .84rem; color: var(--muted) }
+.ask { border-top: 1px solid var(--line); padding-top: 10px; display: flex; flex-direction: column; gap: 6px }
+.ask .row { align-items: stretch; flex-wrap: nowrap }
+.ask textarea { flex: 1 }
