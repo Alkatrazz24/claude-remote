@@ -7,6 +7,7 @@ import contextlib
 import json
 import re
 import secrets
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -22,17 +23,21 @@ from .acces import (
     Acces,
     AccesError,
     CanalSsh,
+    ajouter_cle,
     cle_publique,
     commande_installation,
     consigne_atelier,
     dossier_personnel,
     ecrire_atelier,
+    empreinte,
     executer,
     lire_atelier,
+    lire_cles,
     lire_services,
     poser_cle,
     poser_cle_par_rebond,
     rebond,
+    retirer_cle,
     supprimer_atelier,
     terminal,
     verifier,
@@ -57,6 +62,7 @@ from .etat_claude import AccesLocalError, Action, Canal, commande_locale, comman
 from .manager import SessionError, SessionManager
 from .models import (
     NOM_ATELIER,
+    NOM_CLE,
     PLUGIN_ID,
     AgentCommun,
     Approval,
@@ -67,6 +73,10 @@ from .models import (
     Catalogue,
     CatalogueElement,
     CatalogueTexte,
+    CleMachine,
+    ClesLot,
+    CleSsh,
+    CleTexte,
     Event,
     ForkCreate,
     InstallationLot,
@@ -206,6 +216,92 @@ def create_app(
                 raise HTTPException(422, "mot de passe requis : cette machine n'a pas de serveur par où passer")
         except AccesError as exc:
             raise HTTPException(502, str(exc)) from exc
+
+    # Clés SSH : celle de l'app, et une banque de clés publiques à installer ou retirer sur les machines.
+    @app.get("/api/cles", dependencies=api)
+    async def get_cles() -> dict[str, Any]:
+        pub = cle_publique(_acces().cle)
+        return {"app": {"publique": pub, "empreinte": empreinte(pub)}, "banque": store.cles()}
+
+    @app.put("/api/cles/{nom}", dependencies=api)
+    async def put_cle(nom: Annotated[str, FastPath(pattern=NOM_CLE)], data: CleTexte) -> CleSsh:
+        if nom == "app":
+            raise HTTPException(422, "« app » est réservé à la clé de l'app")
+        try:
+            return store.put_cle(CleSsh(nom=nom, publique=data.publique.strip(), empreinte=empreinte(data.publique)))
+        except AccesError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.delete("/api/cles/{nom}", status_code=204, dependencies=api)
+    async def delete_cle(nom: str) -> None:
+        if not store.delete_cle(nom):
+            raise HTTPException(404, f"clé inconnue : {nom}")
+
+    def _cle(nom: str) -> CleSsh:
+        c = next((c for c in store.cles() if c.nom == nom), None)
+        if c is None:
+            raise HTTPException(404, f"clé inconnue : {nom}")
+        return c
+
+    def _machine_ssh(machine_id: str) -> Machine:
+        m = _machine(machine_id)
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "le nœud de contact est ton poste : ses clés se gèrent sur place")
+        return m
+
+    @app.get("/api/machines/{machine_id}/cles", dependencies=api)
+    async def get_cles_machine(machine_id: str) -> list[CleMachine]:
+        """Les clés de ~/.ssh/authorized_keys de la machine, reconnues (app, banque) ou non."""
+        m, a = _machine_ssh(machine_id), _acces()
+        try:
+            lignes = await lire_cles(m, rebond(m, store.get_machine), a.cle, a.known_hosts)
+        except AccesError as exc:
+            raise HTTPException(502, str(exc)) from exc
+        connues = {cle_publique(a.cle).split()[1]: "app"} | {c.publique.split()[1]: c.nom for c in store.cles()}
+        cles = []
+        for ligne in lignes:
+            mots = ligne.split()
+            i = next((n for n, x in enumerate(mots) if x.startswith(("ssh-", "ecdsa-", "sk-"))), None)
+            if i is None or i + 1 >= len(mots):
+                continue  # ligne illisible : ignorée
+            pub = " ".join(mots[i : i + 2])
+            with contextlib.suppress(AccesError):
+                cles.append(
+                    CleMachine(
+                        empreinte=empreinte(pub),
+                        type=mots[i],
+                        commentaire=" ".join(mots[i + 2 :]),
+                        nom=connues.get(mots[i + 1]),
+                    )
+                )
+        return cles
+
+    async def _sur_machines(
+        lot: ClesLot, action: Callable[[Machine, str | None], Awaitable[None]]
+    ) -> list[ResultatInstallation]:
+        limite = asyncio.Semaphore(8)
+
+        async def une(machine_id: str) -> ResultatInstallation:
+            async with limite:
+                try:
+                    m = _machine_ssh(machine_id)
+                    await action(m, rebond(m, store.get_machine))
+                    return ResultatInstallation(machine_id=machine_id, ok=True)
+                except (AccesError, HTTPException) as exc:
+                    detail = exc.detail if isinstance(exc, HTTPException) else str(exc)
+                    return ResultatInstallation(machine_id=machine_id, ok=False, erreur=str(detail))
+
+        return list(await asyncio.gather(*(une(i) for i in dict.fromkeys(lot.machines))))
+
+    @app.post("/api/cles/{nom}/installer", dependencies=api)
+    async def installer_cle(nom: str, lot: ClesLot) -> list[ResultatInstallation]:
+        c, a = _cle(nom), _acces()
+        return await _sur_machines(lot, lambda m, via: ajouter_cle(m, via, a.cle, c.publique, a.known_hosts))
+
+    @app.post("/api/cles/{nom}/retirer", dependencies=api)
+    async def retirer_cle_api(nom: str, lot: ClesLot) -> list[ResultatInstallation]:
+        c, a = _cle(nom), _acces()
+        return await _sur_machines(lot, lambda m, via: retirer_cle(m, via, a.cle, c.publique, a.known_hosts))
 
     @app.get("/api/machines/{machine_id}/services", dependencies=api)
     async def get_services(machine_id: str) -> Services:

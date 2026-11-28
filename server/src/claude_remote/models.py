@@ -267,6 +267,41 @@ class InstallationLot(BaseModel):
     dossier: str | None = Field(default=None, pattern=DOSSIER_INSTALLATION)
 
 
+# Une clé publique OpenSSH sur une ligne : type, base64, commentaire facultatif.
+CLE_PUBLIQUE = (
+    r"^(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)"
+    r" [A-Za-z0-9+/]+=*( [^\r\n]{0,200})?$"
+)
+NOM_CLE = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+
+
+class CleTexte(BaseModel):
+    publique: str = Field(pattern=CLE_PUBLIQUE, max_length=4096)
+
+
+class CleSsh(BaseModel):
+    """Une clé publique gardée par l'app, à installer sur les machines (la sienne, celle d'un collègue…).
+    Seule la partie publique est gardée : jamais de clé privée."""
+
+    nom: str = Field(pattern=NOM_CLE)
+    publique: str
+    empreinte: str
+    maj: str | None = None
+
+
+class CleMachine(BaseModel):
+    """Une ligne de ~/.ssh/authorized_keys d'une machine, reconnue si c'est la clé de l'app ou une de la banque."""
+
+    empreinte: str
+    type: str
+    commentaire: str
+    nom: str | None = None  # « app », le nom d'une clé de la banque, ou None si inconnue
+
+
+class ClesLot(BaseModel):
+    machines: list[str] = Field(min_length=1, max_length=200)
+
+
 class ResultatInstallation(BaseModel):
     machine_id: str
     ok: bool

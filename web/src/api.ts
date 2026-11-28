@@ -9,6 +9,9 @@ import type {
   Inventaire,
   Machine,
   ResultatInstallation,
+  Cles,
+  CleSsh,
+  CleMachine,
   Variante,
   TerminalAction,
   MachineCheck,
@@ -95,6 +98,15 @@ export const api = {
   cle: () => call<{ publique: string }>("GET", "/api/cle"),
   /** Sans mot de passe (nœud) : la clé est posée depuis son serveur, avec les clés du serveur. */
   installKey: (id: string, password?: string) => call<void>("POST", `/api/machines/${id}/cle`, password ? { password } : {}),
+  // Clés SSH : celle de l'app, la banque de clés publiques, et ce qu'il y a sur chaque machine.
+  cles: () => call<Cles>("GET", "/api/cles"),
+  saveCle: (nom: string, publique: string) => call<CleSsh>("PUT", `/api/cles/${encodeURIComponent(nom)}`, { publique }),
+  deleteCle: (nom: string) => call<void>("DELETE", `/api/cles/${encodeURIComponent(nom)}`),
+  clesMachine: (id: string) => call<CleMachine[]>("GET", `/api/machines/${id}/cles`),
+  installerCle: (nom: string, machines: string[]) =>
+    call<ResultatInstallation[]>("POST", `/api/cles/${encodeURIComponent(nom)}/installer`, { machines }),
+  retirerCle: (nom: string, machines: string[]) =>
+    call<ResultatInstallation[]>("POST", `/api/cles/${encodeURIComponent(nom)}/retirer`, { machines }),
   sessions: () => call<Session[]>("GET", "/api/sessions"),
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),

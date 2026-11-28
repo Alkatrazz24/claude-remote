@@ -82,6 +82,9 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
             <span className="t">Machines</span>
             <small>{machines.length}</small>
           </a>
+          <a href="#/cles" {...current("cles")}>
+            <span className="t">Clés SSH</span>
+          </a>
           <a href="#/catalogue" {...(route.startsWith("catalogue") ? { "aria-current": true as const } : {})}>
             <span className="t">Plugins et skills</span>
           </a>

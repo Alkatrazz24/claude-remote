@@ -17,6 +17,7 @@ from .models import (
     Approval,
     ApprovalDecision,
     CatalogueElement,
+    CleSsh,
     Event,
     EventType,
     Machine,
@@ -90,6 +91,13 @@ CREATE TABLE IF NOT EXISTS installations (
     machine_id TEXT NOT NULL,
     dossier TEXT NOT NULL,
     PRIMARY KEY (machine_id, dossier)
+);
+-- Clés publiques SSH gardées par l'app pour les installer sur les machines (jamais de clé privée).
+CREATE TABLE IF NOT EXISTS cles_ssh (
+    nom TEXT PRIMARY KEY,
+    publique TEXT NOT NULL,
+    empreinte TEXT NOT NULL,
+    maj TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS approvals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,6 +231,24 @@ class Store:
     def delete_variante(self, agent: str, serveur: str) -> bool:
         with self._lock, self._db:
             cur = self._db.execute("DELETE FROM variantes WHERE agent = ? AND serveur = ?", (agent, serveur))
+        return cur.rowcount > 0
+
+    def cles(self) -> list[CleSsh]:
+        rows = self._db.execute("SELECT * FROM cles_ssh ORDER BY nom").fetchall()
+        return [CleSsh(nom=r["nom"], publique=r["publique"], empreinte=r["empreinte"], maj=r["maj"]) for r in rows]
+
+    def put_cle(self, c: CleSsh) -> CleSsh:
+        c = c.model_copy(update={"maj": now()})
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO cles_ssh (nom, publique, empreinte, maj) VALUES (?, ?, ?, ?)",
+                (c.nom, c.publique, c.empreinte, c.maj),
+            )
+        return c
+
+    def delete_cle(self, nom: str) -> bool:
+        with self._lock, self._db:
+            cur = self._db.execute("DELETE FROM cles_ssh WHERE nom = ?", (nom,))
         return cur.rowcount > 0
 
     def add_installation(self, machine_id: str, dossier: str) -> None:

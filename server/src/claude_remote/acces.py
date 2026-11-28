@@ -210,6 +210,63 @@ async def poser_cle_par_rebond(
                 )
 
 
+# Retire de authorized_keys les lignes qui portent ce corps de clé (base64), quelles que soient leurs options.
+RETIRE_CLE = (
+    'k=$(cat); [ -n "$k" ] || exit 2; f=~/.ssh/authorized_keys; [ -f "$f" ] || exit 0; '
+    'grep -vF -- "$k" "$f" > "$f.claude-remote"; cat "$f.claude-remote" > "$f"; rm -f "$f.claude-remote"'
+)
+
+
+def empreinte(publique: str) -> str:
+    """L'empreinte SHA256 d'une clé publique OpenSSH, comme l'affiche `ssh-keygen -l`."""
+    try:
+        return str(asyncssh.import_public_key(publique).get_fingerprint("sha256"))
+    except (asyncssh.KeyImportError, ValueError) as exc:
+        raise AccesError(f"clé publique illisible : {exc}") from exc
+
+
+async def _commande(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None, cmd: str, entree: str, secondes: float
+) -> str:
+    """Lance une commande sur la machine avec la clé de l'app ; renvoie sa sortie."""
+    auth = {"client_keys": [str(cle)], "password": None, "preferred_auth": ["publickey"]}
+    with _erreurs("clé de l'app refusée : pose d'abord la clé sur cette machine"):
+        async with asyncio.timeout(secondes), _connecter(machine, via, cle, known_hosts, **auth) as conn:
+            r = await conn.run(cmd, input=entree, check=False)
+    if r.exit_status != 0:
+        raise AccesError(f"échec sur {machine.name} : {str(r.stderr or '').strip() or r.exit_status}")
+    return str(r.stdout or "")
+
+
+async def lire_cles(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None = None, secondes: float = 20
+) -> list[str]:
+    """Les clés de ~/.ssh/authorized_keys de la machine (lignes non vides, hors commentaires)."""
+    sortie = await _commande(
+        machine, via, cle, known_hosts, "cat ~/.ssh/authorized_keys 2>/dev/null; true", "\n", secondes
+    )
+    return [ligne.strip() for ligne in sortie.splitlines() if ligne.strip() and not ligne.lstrip().startswith("#")]
+
+
+async def ajouter_cle(
+    machine: Machine, via: str | None, cle: Path, publique: str, known_hosts: Path | None = None, secondes: float = 20
+) -> None:
+    """Ajoute une clé publique à ~/.ssh/authorized_keys (sans doublon)."""
+    await _commande(machine, via, cle, known_hosts, POSE_CLE, publique.strip() + "\n", secondes)
+
+
+async def retirer_cle(
+    machine: Machine, via: str | None, cle: Path, publique: str, known_hosts: Path | None = None, secondes: float = 20
+) -> None:
+    """Retire une clé de ~/.ssh/authorized_keys. Jamais celle de l'app : l'app perdrait l'accès."""
+    corps = publique.split()[1] if len(publique.split()) > 1 else ""
+    if not corps:
+        raise AccesError("clé publique illisible")
+    if corps == cle_publique(cle).split()[1]:
+        raise AccesError("la clé de l'app ne se retire pas d'ici : l'app perdrait l'accès à la machine")
+    await _commande(machine, via, cle, known_hosts, RETIRE_CLE, corps + "\n", secondes)
+
+
 @contextlib.asynccontextmanager
 async def _connecter(
     machine: Machine, via: str | None, cle: Path, known_hosts: Path | None, **auth: Any
