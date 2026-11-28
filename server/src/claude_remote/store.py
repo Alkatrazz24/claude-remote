@@ -16,6 +16,7 @@ from typing import Any
 from .models import (
     Approval,
     ApprovalDecision,
+    CatalogueElement,
     Event,
     EventType,
     Machine,
@@ -64,6 +65,22 @@ CREATE TABLE IF NOT EXISTS events (
     payload TEXT NOT NULL,
     created_at TEXT NOT NULL,
     PRIMARY KEY (session_id, seq)
+);
+CREATE TABLE IF NOT EXISTS catalogue (
+    genre TEXT NOT NULL,
+    nom TEXT NOT NULL,
+    description TEXT NOT NULL,
+    version TEXT,
+    source TEXT NOT NULL,
+    contenu TEXT NOT NULL,
+    maj TEXT NOT NULL,
+    PRIMARY KEY (genre, nom)
+);
+-- Dossiers de projet où l'app a installé une skill ou un agent (le ~/.claude du compte est toujours lu).
+CREATE TABLE IF NOT EXISTS installations (
+    machine_id TEXT NOT NULL,
+    dossier TEXT NOT NULL,
+    PRIMARY KEY (machine_id, dossier)
 );
 CREATE TABLE IF NOT EXISTS approvals (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -146,6 +163,40 @@ class Store:
                 "UPDATE machines SET claude_code_version = ?, claude_connecte = ?, last_seen = ? WHERE id = ?",
                 (claude_code_version, claude_connecte, now(), machine_id),
             )
+
+    # --- catalogue ------------------------------------------------------------------
+    def list_catalogue(self) -> list[CatalogueElement]:
+        rows = self._db.execute("SELECT * FROM catalogue ORDER BY genre, nom").fetchall()
+        return [CatalogueElement(**dict(r)) for r in rows]
+
+    def get_catalogue(self, genre: str, nom: str) -> CatalogueElement | None:
+        r = self._db.execute("SELECT * FROM catalogue WHERE genre = ? AND nom = ?", (genre, nom)).fetchone()
+        return CatalogueElement(**dict(r)) if r else None
+
+    def put_catalogue(self, e: CatalogueElement) -> CatalogueElement:
+        e = e.model_copy(update={"maj": now()})
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO catalogue (genre, nom, description, version, source, contenu, maj) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (e.genre, e.nom, e.description, e.version, e.source, e.contenu, e.maj),
+            )
+        return e
+
+    def delete_catalogue(self, genre: str, nom: str) -> bool:
+        with self._lock, self._db:
+            cur = self._db.execute("DELETE FROM catalogue WHERE genre = ? AND nom = ?", (genre, nom))
+        return cur.rowcount > 0
+
+    def add_installation(self, machine_id: str, dossier: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR IGNORE INTO installations VALUES (?, ?)", (machine_id, dossier))
+
+    def dossiers_installation(self, machine_id: str) -> list[str]:
+        rows = self._db.execute(
+            "SELECT dossier FROM installations WHERE machine_id = ? ORDER BY dossier", (machine_id,)
+        )
+        return [r["dossier"] for r in rows]
 
     def delete_machine(self, machine_id: str) -> None:
         """Retire une machine. Refusé (sqlite3.IntegrityError) si des sessions s'y rattachent."""

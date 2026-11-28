@@ -193,6 +193,84 @@ class AtelierDemande(BaseModel):
     consigne: str = Field(min_length=1, max_length=10_000)
 
 
+# Catalogue « Plugins et skills » : ce qui peut s'installer sur les machines, et où c'est installé.
+GENRE_CATALOGUE = r"^(skills|agents|plugins)$"
+# Un plugin Claude Code : `nom` ou `nom@marché`.
+PLUGIN_ID = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}(@[A-Za-z0-9][A-Za-z0-9._-]{0,63})?$"
+# Dossier d'installation : absolu, sans « .. » (vérifié aussi côté accès).
+DOSSIER_INSTALLATION = r"^/[A-Za-z0-9._/-]{0,200}$"
+
+
+class CatalogueElement(BaseModel):
+    """Une skill ou un agent gardé dans le catalogue de l'app, prêt à installer."""
+
+    genre: str = Field(pattern=r"^(skills|agents)$")
+    nom: str = Field(pattern=NOM_ATELIER)
+    description: str = ""
+    version: str | None = None
+    source: str = "projet"  # « projet » (écrit ici) ou la machine d'où il a été importé
+    contenu: str
+    maj: str | None = None
+
+
+class CatalogueTexte(BaseModel):
+    contenu: str = Field(min_length=1, max_length=200_000)
+    source: str = Field(default="projet", max_length=64)
+
+
+class PluginDispo(BaseModel):
+    """Un plugin proposé par les marchés connus de Claude Code sur le nœud de contact."""
+
+    id: str
+    nom: str
+    description: str = ""
+    marche: str | None = None
+    version: str | None = None
+
+
+class Catalogue(BaseModel):
+    elements: list[CatalogueElement]
+    plugins: list[PluginDispo]
+    erreur_plugins: str | None = None  # Claude Code absent ou marchés illisibles : le reste marche quand même
+
+
+class Installe(BaseModel):
+    nom: str
+    version: str | None = None
+    dossier: str  # « ~ » pour le ~/.claude du compte, sinon le dossier du projet
+
+
+class PluginInstalle(BaseModel):
+    id: str
+    version: str | None = None
+    scope: str | None = None
+    actif: bool = True
+
+
+class Inventaire(BaseModel):
+    """Ce qui est installé sur une machine : skills et agents (avec leur dossier), plugins."""
+
+    skills: list[Installe] = Field(default_factory=list)
+    agents: list[Installe] = Field(default_factory=list)
+    plugins: list[PluginInstalle] = Field(default_factory=list)
+    erreur_plugins: str | None = None
+
+
+class InstallationLot(BaseModel):
+    """Installer un élément du catalogue (ou un plugin) sur plusieurs machines d'un coup."""
+
+    genre: str = Field(pattern=GENRE_CATALOGUE)
+    nom: str = Field(min_length=1, max_length=130)
+    machines: list[str] = Field(min_length=1, max_length=200)
+    dossier: str | None = Field(default=None, pattern=DOSSIER_INSTALLATION)
+
+
+class ResultatInstallation(BaseModel):
+    machine_id: str
+    ok: bool
+    erreur: str | None = None
+
+
 class PrincipalCreate(BaseModel):
     """Mettre en place la session principale d'un coup : sur le nœud de contact, avec une consigne par défaut."""
 

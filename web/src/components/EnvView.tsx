@@ -275,6 +275,9 @@ function AtelierTab({ membres, onCreated }: { membres: Machine[]; onCreated: (s:
             </option>
           ))}
         </select>
+        <a className="btn" href="#/catalogue">
+          Ajouter depuis le catalogue
+        </a>
       </div>
       {erreur && <p className="errbox">{erreur}</p>}
       {!at && !erreur && <p className="note">Lecture du dossier ~/.claude…</p>}
