@@ -71,6 +71,9 @@ la session principale tourne sur ton poste, et chaque sous-session part sur la m
    **En conteneur** fait de même avec l'image (Podman, ou Docker s'il est là ; `--relais --conteneur`) : la
    machine n'a besoin que du moteur de conteneurs, et Claude n'y voit que le conteneur, le réseau de l'hôte et
    les clés SSH du compte (en lecture seule). Le paquet `ghcr.io/alkatrazz24/claude-remote` doit être public.
+   Pour plusieurs machines d'un coup : coche-les (ou « tout sélectionner » dans un cluster), choisis sur l'hôte
+   ou en conteneur et le répertoire (`/opt/claude-remote` par défaut), puis « Installer sur N ». Cette
+   installation groupée ne pose pas de question : connexion en root, ou sudo sans mot de passe.
 2. Sur ton poste : Claude Code connecté (`claude` puis `/login`), puis le serveur avec la liste des relais.
    Un nœud que ton poste ne joint pas directement passe en rebond par le serveur de son cluster (`via=`,
    l'équivalent de `ssh -J`).

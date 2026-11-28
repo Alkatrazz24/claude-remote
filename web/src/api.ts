@@ -95,3 +95,14 @@ export function terminalUrl(machineId: string, cols: number, rows: number): stri
   if (token) q.set("t", token);
   return `${proto}//${location.host}${BASE}/ws/terminal/${encodeURIComponent(machineId)}?${q}`;
 }
+
+/** Canal de l'installation de claude-remote sur une machine, sans interaction (sortie en direct). */
+export function installerUrl(machineId: string, conteneur: boolean, dossier: string): string {
+  const proto = location.protocol === "https:" ? "wss:" : "ws:";
+  const q = new URLSearchParams();
+  if (conteneur) q.set("conteneur", "true");
+  else if (dossier) q.set("dossier", dossier);
+  const token = getToken();
+  if (token) q.set("t", token);
+  return `${proto}//${location.host}${BASE}/ws/installer/${encodeURIComponent(machineId)}?${q}`;
+}

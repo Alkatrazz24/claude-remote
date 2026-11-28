@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { api } from "../api";
+import { api, installerUrl } from "../api";
 import { machineColor, machineType } from "../labels";
 import { ACTIVE, type Machine, type MachineCheck, type MachineKind, type Session } from "../types";
 import { MachineTag } from "./bits";
@@ -29,6 +29,37 @@ export function machineOrder(machines: Machine[]): { machine: Machine; depth: nu
   return out;
 }
 
+export interface Groupe {
+  id: string;
+  titre: string;
+  machines: { machine: Machine; depth: number }[];
+}
+
+/** Les machines par cluster : le poste, puis chaque serveur avec ses nœuds, puis les machines hors cluster. */
+export function clusterGroups(machines: Machine[]): Groupe[] {
+  const out: Groupe[] = [];
+  let autres: Groupe | undefined;
+  let courant: Groupe | undefined;
+  for (const x of machineOrder(machines)) {
+    const m = x.machine;
+    if (m.role === "contact") {
+      out.push({ id: m.id, titre: "Ton poste", machines: [x] });
+      courant = undefined;
+    } else if (m.kind === "serveur") {
+      courant = { id: m.id, titre: `Cluster ${m.name}`, machines: [x] };
+      out.push(courant);
+    } else if (x.depth > 0 && courant) {
+      courant.machines.push(x);
+    } else {
+      autres ??= { id: "hors-cluster", titre: "Hors cluster", machines: [] };
+      autres.machines.push(x);
+    }
+  }
+  return autres ? [...out, autres] : out;
+}
+
+const DOSSIER = "/opt/claude-remote";
+
 function describe(r: MachineCheck): Note {
   if (!r.ok) return { ok: false, text: r.erreur ?? "injoignable" };
   const parts = ["joignable", r.claude_remote ?? "claude-remote absent", r.claude_code ? `Claude Code ${r.claude_code}` : "Claude Code absent"];
@@ -46,6 +77,10 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [keyFor, setKeyFor] = useState<string | null>(null);
   const [password, setPassword] = useState("");
+  const [selection, setSelection] = useState<Set<string>>(new Set());
+  const [conteneur, setConteneur] = useState(false);
+  const [dossier, setDossier] = useState(DOSSIER);
+  const [logs, setLogs] = useState<Record<string, string>>({});
 
   const serveurs = machines.filter((m) => m.kind === "serveur");
   const note = (id: string, n: Note) => setNotes((x) => ({ ...x, [id]: n }));
@@ -90,6 +125,44 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
       await reload();
       return r.ok ? { ok: true, text: `clé posée · ${describe(r).text}` } : { ok: false, text: `clé posée, mais ${describe(r).text}` };
     });
+  }
+
+  const toggle = (ids: string[], on: boolean) =>
+    setSelection((sel) => {
+      const next = new Set(sel);
+      ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+      return next;
+    });
+  const installing = Object.values(busy).some(Boolean);
+
+  /** Installe claude-remote sur une machine en suivant sa sortie ; vérifie la connexion à la fin. */
+  function installOne(id: string): Promise<void> {
+    return run(
+      id,
+      () =>
+        new Promise<Note>((resolve) => {
+          setLogs((l) => ({ ...l, [id]: "" }));
+          note(id, { ok: true, text: "installation en cours…" });
+          const ws = new WebSocket(installerUrl(id, conteneur, dossier.trim()));
+          ws.onmessage = (e) => setLogs((l) => ({ ...l, [id]: ((l[id] ?? "") + String(e.data)).slice(-6000) }));
+          ws.onclose = (e) => {
+            if (e.code !== 1000) return resolve({ ok: false, text: e.reason || "connexion perdue pendant l'installation" });
+            api
+              .testMachine(id)
+              .then(async (r) => {
+                await reload();
+                resolve(r.ok ? { ok: true, text: `installé · ${describe(r).text}` } : { ok: false, text: `installé, mais ${describe(r).text}` });
+              })
+              .catch(() => resolve({ ok: true, text: "installé" }));
+          };
+        }),
+    );
+  }
+
+  async function installSelection(e: FormEvent) {
+    e.preventDefault();
+    const ids = [...selection];
+    await Promise.all(ids.map((id) => installOne(id)));
   }
 
   return (
@@ -148,6 +221,59 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
           </form>
         )}
 
+        {selection.size > 0 && (
+          <form className="addm bulk" onSubmit={(e) => void installSelection(e)} aria-label="Installation groupée">
+            <p>
+              <b>
+                {selection.size} machine{selection.size > 1 ? "s" : ""} sélectionnée{selection.size > 1 ? "s" : ""}
+              </b>
+            </p>
+            <fieldset className="seg">
+              <legend>Installer claude-remote</legend>
+              <label>
+                <input type="radio" name="ou" checked={!conteneur} onChange={() => setConteneur(false)} /> Sur l'hôte
+              </label>
+              <label>
+                <input type="radio" name="ou" checked={conteneur} onChange={() => setConteneur(true)} /> En conteneur
+              </label>
+            </fieldset>
+            <label>
+              Répertoire
+              <input value={conteneur ? "dans l'image" : dossier} disabled={conteneur} onChange={(e) => setDossier(e.target.value)} className="mono" />
+            </label>
+            <p className="note">
+              Sans interaction : connexion en root, ou sudo sans mot de passe (sinon, bouton « Installer » de la machine, dans le
+              terminal). Ensuite, une fois par machine : <span className="mono">claude</span> puis <span className="mono">/login</span>{" "}
+              dans son terminal.
+            </p>
+            <div className="acts">
+              <button className="btn primary" type="submit" disabled={installing}>
+                {installing ? "Installation…" : `Installer sur ${selection.size}`}
+              </button>
+              <button className="btn ghost" type="button" onClick={() => setSelection(new Set())}>
+                Tout désélectionner
+              </button>
+            </div>
+          </form>
+        )}
+
+        {clusterGroups(machines).map((g) => {
+          const relais = g.machines.filter((x) => x.machine.role === "relay").map((x) => x.machine.id);
+          const tous = relais.length > 0 && relais.every((id) => selection.has(id));
+          return (
+        <section className="cluster" key={g.id} aria-label={g.titre}>
+          <div className="cluster-h">
+            <h2>{g.titre}</h2>
+            <span className="note">
+              {g.machines.length} machine{g.machines.length > 1 ? "s" : ""}
+            </span>
+            {relais.length > 0 && (
+              <label className="note">
+                <input type="checkbox" checked={tous} onChange={() => toggle(relais, !tous)} aria-label={`Tout sélectionner dans ${g.titre}`} /> tout
+                sélectionner
+              </label>
+            )}
+          </div>
         <div className="tbl">
           <table>
             <thead>
@@ -161,14 +287,23 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
               </tr>
             </thead>
             <tbody>
-              {machineOrder(machines).map(({ machine: m, depth }) => {
+              {g.machines.map(({ machine: m, depth }) => {
                 const all = sessions.filter((s) => s.machine_id === m.id);
                 const active = all.filter((s) => ACTIVE.has(s.status)).length;
                 const relay = m.role === "relay";
                 const n = notes[m.id];
                 return [
                   <tr key={m.id} className={depth ? "child" : undefined}>
-                    <td style={{ paddingLeft: 12 + depth * 18 }}>
+                    <td className="mcell" style={{ paddingLeft: 12 + depth * 18 }}>
+                      {relay && (
+                        <input
+                          type="checkbox"
+                          className="pick"
+                          aria-label={`Sélectionner ${m.name}`}
+                          checked={selection.has(m.id)}
+                          onChange={() => toggle([m.id], !selection.has(m.id))}
+                        />
+                      )}
                       {depth > 0 && <span className="branch" aria-hidden="true">└</span>}
                       <MachineTag name={m.name} color={machineColor(machines, m.id)} />
                       {n && <div className={n.ok ? "mnote ok" : "mnote err"} role="status">{n.text}</div>}
@@ -254,11 +389,23 @@ export function MachinesView({ machines, sessions, onChanged }: Props) {
                       </td>
                     </tr>
                   ),
+                  logs[m.id] !== undefined && (
+                    <tr key={`${m.id}-inst`} className="keyrow">
+                      <td colSpan={6}>
+                        <pre className="log" aria-label={`Installation sur ${m.name}`}>
+                          {logs[m.id] || "connexion…"}
+                        </pre>
+                      </td>
+                    </tr>
+                  ),
                 ];
               })}
             </tbody>
           </table>
         </div>
+        </section>
+          );
+        })}
         <p className="note">
           Le nœud de contact joint chaque serveur par SSH, avec sa propre clé, et chaque nœud en passant par son serveur.
           Aucun port n'est ouvert sur les machines. Chacune garde son garde-fou ; ses demandes d'accord arrivent ici.

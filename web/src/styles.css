@@ -248,3 +248,19 @@ a.btn.primary { color: var(--panel) }
 .term-pad { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 110px); min-height: 320px }
 .term { flex: 1; min-height: 0; background: #11151c; border-radius: 8px; padding: 8px; overflow: hidden }
 .term .xterm { height: 100% }
+
+/* Machines par cluster, installation groupée */
+.cluster { margin-bottom: 18px }
+.cluster-h { display: flex; align-items: baseline; gap: 6px 12px; flex-wrap: wrap; margin: 4px 0 8px }
+.cluster-h h2 { font-size: .98rem; margin: 0; font-weight: 600 }
+.cluster-h label { display: inline-flex; align-items: center; gap: 5px }
+.pick { margin: 0 8px 0 0; vertical-align: middle }
+.bulk { border-color: var(--accent) }
+.bulk > p:first-child { margin: 0; align-self: center }
+.bulk .seg label { white-space: nowrap }
+.bulk .acts { grid-column: 1 / -1; justify-content: flex-start }
+.bulk button[type=submit] { justify-self: auto }
+.mcell { white-space: nowrap }
+.mcell .mnote { white-space: normal }
+.log { margin: 0; max-height: 220px; overflow: auto; background: #11151c; color: #e5e9f0; border-radius: 6px; padding: 8px 10px; font-family: var(--f-mono); font-size: .76rem; white-space: pre-wrap; word-break: break-word }
+
