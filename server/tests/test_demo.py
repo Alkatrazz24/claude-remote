@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from claude_remote.cli import RelayNotReady, _runner_for
+from claude_remote.cli import NoSSH, _runner_for
 from claude_remote.manager import SessionManager
 from claude_remote.models import EventType, Machine, MachineRole, SessionCreate, SessionKind, SessionStatus
+from claude_remote.relay import RelayRunner
 from claude_remote.runner import FakeRunner, demo_runner, tool
 from claude_remote.store import Store
 
@@ -36,18 +37,21 @@ async def test_demo_runner_reads_then_answers(store: Store) -> None:
     assert store.list_events(s.id)[-1].payload["text"] == "Reçu : bonjour"
 
 
-async def test_relay_sessions_fail_clearly_until_milestone_6(store: Store) -> None:
+async def test_relay_machines_get_an_ssh_channel(store: Store) -> None:
     pick = _runner_for(fake=False)
     contact = Machine(id="main", name="main", role=MachineRole.CONTACT)
-    relay = Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY)
-    assert isinstance(pick(relay), RelayNotReady) and not isinstance(pick(contact), RelayNotReady)
-    assert not isinstance(_runner_for(fake=True)(relay), RelayNotReady)  # la démo simule le relais
+    relay = Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@10.0.0.2")
+    assert isinstance(pick(relay), RelayRunner) and not isinstance(pick(contact), RelayRunner)
+    assert pick(relay) is pick(relay)  # un seul canal par relais
+    assert not isinstance(_runner_for(fake=True)(relay), RelayRunner)  # la démo simule le relais
+    no_ssh = relay.model_copy(update={"ssh_target": None})
+    assert isinstance(pick(no_ssh), NoSSH)
 
-    manager = SessionManager(store, lambda _m: RelayNotReady())
+    manager = SessionManager(store, lambda _m: NoSSH())
     s = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="worker-1", prompt="x"))
     await manager.drain()
     assert manager.get(s.id).status is SessionStatus.ERROR
-    assert "jalon 6" in store.list_events(s.id)[-1].payload["message"]
+    assert "sans accès SSH" in store.list_events(s.id)[-1].payload["message"]
 
 
 async def test_updated_at_follows_activity(store: Store, manager: SessionManager) -> None:
@@ -55,3 +59,15 @@ async def test_updated_at_follows_activity(store: Store, manager: SessionManager
     await manager.drain()
     after = manager.get(s.id)
     assert after.updated_at is not None and after.updated_at >= after.created_at
+
+
+def test_relays_declared_at_startup(store: Store) -> None:
+    from claude_remote.cli import _declare_relay
+
+    assert _declare_relay(store, "worker-2=root@10.0.0.3")
+    assert store.get_machine("worker-2").ssh_target == "root@10.0.0.3"  # type: ignore[union-attr]
+    assert _declare_relay(store, "worker-2=admin@10.0.0.4")  # relancé avec une autre cible : mise à jour
+    assert store.get_machine("worker-2").ssh_target == "admin@10.0.0.4"  # type: ignore[union-attr]
+    assert not _declare_relay(store, "main=root@10.0.0.9")  # le nœud de contact n'est pas un relais
+    assert not _declare_relay(store, "sans-cible")
+    assert not _declare_relay(store, "Pas Bon=root@x")
