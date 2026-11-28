@@ -120,11 +120,14 @@ def _frontmatter(texte: str) -> tuple[dict[str, Any], str]:
     if not sep:
         return {}, texte
     champs: dict[str, Any] = {}
-    cle = None
+    cle, bloc = None, False
     for ligne in entete.splitlines():
         if m := re.match(r"^([A-Za-z_][\w-]*):\s*(.*)$", ligne):
             cle, valeur = m.group(1), m.group(2).strip().strip("\"'")
-            champs[cle] = valeur
+            bloc = valeur in (">", "|", ">-", "|-")  # texte sur les lignes suivantes, indentées
+            champs[cle] = "" if bloc else valeur
+        elif cle and bloc and ligne.startswith((" ", "\t")):
+            champs[cle] = f"{champs[cle]} {ligne.strip()}".strip()
         elif cle and (m := re.match(r"^\s+-\s*(.+)$", ligne)):
             precedent = champs.get(cle)
             liste = precedent if isinstance(precedent, list) else []
@@ -174,7 +177,11 @@ def documentation_atelier(fichier: Path) -> str | None:
 def plugin_skills(dossier: Path) -> Iterator[Path | None]:
     """Les skills de `~/.claude/skills`, présentées à Claude Code comme un plugin local « atelier » (le temps du
     tour) : on garde `setting_sources=[]`, donc aucun réglage, hook ni règle du disque n'est chargé."""
-    if not dossier.is_dir() or not any((d / "SKILL.md").is_file() for d in dossier.iterdir() if d.is_dir()):
+    try:
+        presentes = dossier.is_dir() and any((d / "SKILL.md").is_file() for d in dossier.iterdir() if d.is_dir())
+    except OSError:  # dossier illisible : le tour se fait sans les skills plutôt que d'échouer
+        presentes = False
+    if not presentes:
         yield None
         return
     racine = Path(tempfile.mkdtemp(prefix="claude-remote-atelier-"))

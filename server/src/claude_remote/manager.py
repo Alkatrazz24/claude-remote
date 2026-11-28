@@ -6,6 +6,7 @@ import asyncio
 import contextlib
 import uuid
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from .models import (
@@ -175,7 +176,7 @@ class SessionManager:
                 machine_id=contact.id,
                 prompt=data.prompt or PRINCIPAL_BRIEF,
                 title="Session principale",
-                cwd=data.cwd or "/root",
+                cwd=data.cwd or str(Path.home()),  # le nœud de contact, c'est cette machine (Windows compris)
                 reglages=data.reglages,
             )
         )

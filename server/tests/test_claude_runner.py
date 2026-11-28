@@ -294,6 +294,7 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
     )
     (claude / "agents" / "liste.md").write_text("---\ndescription: x\ntools:\n  - Read\n  - Grep\n---\nCorps\n")
     (claude / "agents" / "vide.md").write_text("---\nname: vide\n---\n")  # sans consignes : ignoré
+    (claude / "agents" / "plie.md").write_text("---\nname: plie\ndescription: >\n  Le stockage\n  de s01.\n---\nZFS.\n")
     (claude / "skills" / "sauvegarde").mkdir(parents=True)
     (claude / "skills" / "sauvegarde" / "SKILL.md").write_text("---\nname: sauvegarde\n---\nrestic")
     (claude / "CLAUDE.md").write_text("# s01\nCluster de calcul.\n")
@@ -315,7 +316,8 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
     o = sdk.options
     assert o is not None
     assert o.model == "opus" and o.effort == "high" and o.skills == "all" and o.setting_sources == []
-    assert o.agents is not None and sorted(o.agents) == ["liste", "reseau-s01"]
+    assert o.agents is not None and sorted(o.agents) == ["liste", "plie", "reseau-s01"]
+    assert o.agents["plie"].description == "Le stockage de s01."  # description sur plusieurs lignes (YAML >)
     a = o.agents["reseau-s01"]
     assert (a.description, a.prompt, a.tools, a.model) == (
         "Le réseau de s01",
