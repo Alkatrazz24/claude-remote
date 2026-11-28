@@ -98,7 +98,7 @@ export function App() {
       <p className="empty">Serveur introuvable.</p>
     );
   } else if (screen.startsWith("catalogue"))
-    body = <CatalogueView machines={state.machines} tab={(screen.split("/")[1] as CatalogueTab | undefined) ?? "banque"} onCreated={onCreated} />;
+    body = <CatalogueView machines={state.machines} tab={(screen.split("/")[1] as CatalogueTab | undefined) ?? "installe"} onCreated={onCreated} />;
   else if (screen === "claude-remote") body = <AppSession sessions={sessions} onCreated={onCreated} />;
   else if (screen === "cles") body = <ClesView machines={state.machines} />;
   else if (screen === "arbre")

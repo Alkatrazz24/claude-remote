@@ -21,8 +21,17 @@ test("le catalogue réunit skills, agents et plugins", () => {
   expect(items(cat).map((i) => `${i.genre}/${i.nom}@${i.source}`)).toEqual(["skills/systemd@projet", "plugins/playwright@officiel@officiel"]);
 });
 
+const inventaire = (skills: string[] = [], plugins: string[] = []) =>
+  vi.spyOn(api, "inventaire").mockResolvedValue({
+    skills: skills.map((nom) => ({ nom, version: "1.4.0", dossier: "~" })),
+    agents: [],
+    plugins: plugins.map((id) => ({ id, version: "0.4.2", scope: "user", actif: true })),
+    erreur_plugins: null,
+  });
+
 test("installer une skill sur tout un cluster, dans un dossier de projet", async () => {
   vi.spyOn(api, "catalogue").mockResolvedValue(cat);
+  inventaire();
   const installer = vi.spyOn(api, "installer").mockResolvedValue([
     { machine_id: "s01", ok: true, erreur: null },
     { machine_id: "gpu-1", ok: false, erreur: "clé de l'app refusée" },
@@ -51,8 +60,9 @@ test("où c'est installé : par cluster, avec la version en retard sur le catalo
   render(<CatalogueView machines={machines} tab="installe" onCreated={vi.fn()} />);
   expect(await screen.findByText("gpu-1 : pas de réponse")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "→ 1.4.0" })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /systemd/ }));
-  expect(screen.getAllByText("~/.claude", { selector: "span" })).toHaveLength(2); // poste et s01
+  const sur = screen.getByLabelText("Machines qui ont systemd");
+  expect(within(sur).getAllByTitle("~/.claude").map((c) => c.textContent)).toEqual(["poste", "s01"]);
+  expect(screen.getByText("1 à mettre à jour", { exact: false })).toBeInTheDocument();
 });
 
 test("lignes : une ligne par élément, avec chaque machine et son dossier", () => {
@@ -62,4 +72,18 @@ test("lignes : une ligne par élément, avec chaque machine et son dossier", () 
   });
   expect(l.map((x) => `${x.genre}/${x.nom}`)).toEqual(["plugins/x@m", "skills/a"]);
   expect(l[1]?.sur.s01).toHaveLength(2);
+});
+
+test("le catalogue marque ce qui est installé et replie les plugins des marchés", async () => {
+  vi.spyOn(api, "catalogue").mockResolvedValue(cat);
+  inventaire(["systemd"]);
+  render(<CatalogueView machines={machines} tab="banque" onCreated={vi.fn()} />);
+  const carte = await screen.findByRole("article", { name: "skill systemd" });
+  expect(await within(carte).findByText("installé · 3 machines")).toBeInTheDocument();
+  expect(screen.queryByRole("article", { name: "plugin playwright@officiel" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Afficher les 1" }));
+  expect(screen.getByRole("article", { name: "plugin playwright@officiel" })).toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Replier" }));
+  await userEvent.type(screen.getByLabelText("Rechercher"), "navig");
+  expect(screen.getByRole("article", { name: "plugin playwright@officiel" })).toBeInTheDocument();
 });

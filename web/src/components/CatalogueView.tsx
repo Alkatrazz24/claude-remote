@@ -2,13 +2,14 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
 import type { Catalogue, GenreCatalogue, Inventaire, Machine, ResultatInstallation, Session } from "../types";
 import { AgentsTab } from "./AgentsTab";
+import { machineColor } from "../labels";
 import { useToast } from "./bits";
 import { clusterGroups } from "./MachinesView";
 
 export type CatalogueTab = "banque" | "installe" | "agents";
 const TABS: [CatalogueTab, string][] = [
+  ["installe", "Installé"],
   ["banque", "Catalogue"],
-  ["installe", "Où c'est installé"],
   ["agents", "Agents communs et variantes"],
 ];
 const GENRES: [GenreCatalogue | "tout", string][] = [
@@ -45,6 +46,7 @@ interface Props {
 /** « Plugins et skills » : tout ce qui peut s'installer, sa version, et où c'est installé. */
 export function CatalogueView({ machines, tab, onCreated }: Props) {
   const [cat, setCat] = useState<Catalogue | null>(null);
+  const inv = useInventaires(machines, tab !== "agents");
   const [erreur, setErreur] = useState<string | null>(null);
   const recharger = () =>
     api.catalogue().then(
@@ -64,7 +66,7 @@ export function CatalogueView({ machines, tab, onCreated }: Props) {
         <div>
           <h1>Plugins et skills</h1>
           <p className="note">
-            Tout ce qui peut s'installer, avec sa version et l'endroit où il est installé. Installe-le sur plusieurs machines d'un coup ; pour
+            Ce qui est installé sur tes machines, et le catalogue de ce qui peut l'être. Installe sur plusieurs machines d'un coup ; pour
             modifier ce qu'a un serveur, va dans son environnement.
           </p>
         </div>
@@ -78,25 +80,78 @@ export function CatalogueView({ machines, tab, onCreated }: Props) {
       </nav>
       {erreur && <p className="mnote err">{erreur}</p>}
       {!cat && !erreur && tab !== "agents" && <p className="empty">Lecture du catalogue…</p>}
-      {cat && tab === "banque" && <Banque cat={cat} machines={machines} onChanged={recharger} />}
-      {cat && tab === "installe" && <OuInstalle cat={cat} machines={machines} />}
+      {cat && tab === "banque" && <Banque cat={cat} machines={machines} installes={inv.lignes} onChanged={recharger} />}
+      {cat && tab === "installe" && <OuInstalle cat={cat} machines={machines} inv={inv} />}
       {tab === "agents" && <AgentsTab machines={machines} onCreated={onCreated} />}
     </div>
   );
 }
 
-function Banque({ cat, machines, onChanged }: { cat: Catalogue; machines: Machine[]; onChanged: () => Promise<void> }) {
+const cleDe = (i: { genre: GenreCatalogue; nom: string }) => `${i.genre}/${i.nom}`;
+
+function Banque({ cat, machines, installes, onChanged }: { cat: Catalogue; machines: Machine[]; installes: Ligne[]; onChanged: () => Promise<void> }) {
   const toast = useToast();
   const [filtre, setFiltre] = useState<GenreCatalogue | "tout">("tout");
   const [q, setQ] = useState("");
   const [pick, setPick] = useState<Item | null>(null);
   const [ajout, setAjout] = useState(false);
   const [edite, setEdite] = useState<{ genre: "skills" | "agents"; nom: string; contenu: string } | null>(null);
+  const [voirMarches, setVoirMarches] = useState(false);
 
   const tous = useMemo(() => items(cat), [cat]);
-  const liste = tous.filter(
+  const surCombien = useMemo(() => new Map(installes.map((l) => [cleDe(l), Object.keys(l.sur).length])), [installes]);
+  const trouves = tous.filter(
     (i) => (filtre === "tout" || i.genre === filtre) && (!q || `${i.nom} ${i.description}`.toLowerCase().includes(q.toLowerCase())),
   );
+  // Les plugins des marchés se comptent par dizaines : repliés tant qu'on ne les cherche pas.
+  const deApp = trouves.filter((i) => i.genre !== "plugins");
+  const marches = trouves.filter((i) => i.genre === "plugins").sort((a, b) => (surCombien.get(cleDe(b)) ?? 0) - (surCombien.get(cleDe(a)) ?? 0));
+  const marchesOuverts = voirMarches || !!q || filtre === "plugins";
+
+  function ligneCatalogue(i: Item) {
+    const el = i.genre !== "plugins" ? cat.elements.find((e) => e.genre === i.genre && e.nom === i.nom) : undefined;
+    const sur = surCombien.get(cleDe(i)) ?? 0;
+    const [nom, marche] = i.genre === "plugins" ? i.nom.split("@") : [i.nom, undefined];
+    return (
+      <article className="crow" key={cleDe(i)} aria-label={`${SINGULIER[i.genre]} ${i.nom}`}>
+        <span className={`bico ${i.genre}`} aria-hidden="true">
+          {i.genre === "skills" ? "S" : i.genre === "agents" ? "A" : "P"}
+        </span>
+        <div className="cmain">
+          <div className="row small">
+            <b className="mono">{nom}</b>
+            {marche && <span className="note mono">@{marche}</span>}
+            <span className="kind">{SINGULIER[i.genre]}</span>
+            {i.version && <span className="note mono">v{i.version}</span>}
+            {sur > 0 && <span className="badge">installé · {sur} machine{sur > 1 ? "s" : ""}</span>}
+          </div>
+          <p className="cdesc" title={i.description}>
+            {i.description || <span className="note">Sans description.</span>}
+          </p>
+        </div>
+        <div className="acts">
+          <button className="btn small primary" type="button" onClick={() => setPick(i)}>
+            Installer…
+          </button>
+          {el && (
+            <>
+              <button className="btn small" type="button" onClick={() => setEdite({ genre: el.genre, nom: el.nom, contenu: el.contenu })}>
+                Modifier
+              </button>
+              <button
+                className="btn small ghost"
+                type="button"
+                aria-label={`Retirer ${el.nom} du catalogue`}
+                onClick={() => void agir(() => api.deleteCatalogue(el.genre, el.nom), `${el.nom} retiré du catalogue`)}
+              >
+                Retirer
+              </button>
+            </>
+          )}
+        </div>
+      </article>
+    );
+  }
 
   async function agir(action: () => Promise<unknown>, ok: string) {
     try {
@@ -155,54 +210,32 @@ function Banque({ cat, machines, onChanged }: { cat: Catalogue; machines: Machin
           </div>
         </form>
       )}
-      <div className="bank">
-        {liste.map((i, n) => {
-          const el = i.genre !== "plugins" ? cat.elements.find((e) => e.genre === i.genre && e.nom === i.nom) : undefined;
-          return (
-            <article className="bcard" key={`${i.genre}/${i.nom}`} style={{ ["--i" as string]: Math.min(n, 12) }} aria-label={`${SINGULIER[i.genre]} ${i.nom}`}>
-              <div className="top">
-                <span className={`bico ${i.genre}`} aria-hidden="true">
-                  {i.genre === "skills" ? "S" : i.genre === "agents" ? "A" : "P"}
-                </span>
-                <div>
-                  <b className="mono">{i.nom}</b>
-                  <div className="row small">
-                    <span className="kind">{SINGULIER[i.genre]}</span>
-                    <span className="note">{i.source}</span>
-                    {i.version && <span className="note mono">v{i.version}</span>}
-                  </div>
-                </div>
-              </div>
-              <p>{i.description || <span className="note">Sans description.</span>}</p>
-              <div className="acts">
-                <button className="btn small primary" type="button" onClick={() => setPick(i)}>
-                  Installer…
-                </button>
-                {el && (
-                  <>
-                    <button className="btn small" type="button" onClick={() => setEdite({ genre: el.genre, nom: el.nom, contenu: el.contenu })}>
-                      Modifier
-                    </button>
-                    <button
-                      className="btn small ghost"
-                      type="button"
-                      aria-label={`Retirer ${el.nom} du catalogue`}
-                      onClick={() => void agir(() => api.deleteCatalogue(el.genre, el.nom), `${el.nom} retiré du catalogue`)}
-                    >
-                      Retirer
-                    </button>
-                  </>
-                )}
-              </div>
-            </article>
-          );
-        })}
-        {liste.length === 0 && (
-          <p className="empty">
-            {tous.length === 0 ? "Le catalogue est vide : ajoute une skill ou un agent, ou importe-les d'une machine." : "Aucun résultat pour ce filtre."}
-          </p>
-        )}
-      </div>
+      {deApp.length > 0 && (
+        <section aria-label="Catalogue de l'app">
+          <h3 className="sec-h">
+            Skills et agents de l'app <small className="note">{deApp.length}</small>
+          </h3>
+          <div className="clist">{deApp.map((i) => ligneCatalogue(i))}</div>
+        </section>
+      )}
+      {marches.length > 0 && (
+        <section aria-label="Plugins des marchés">
+          <h3 className="sec-h">
+            Plugins des marchés <small className="note">{marches.length}</small>
+            {!q && filtre !== "plugins" && (
+              <button className="btn small ghost" type="button" aria-expanded={marchesOuverts} onClick={() => setVoirMarches((v) => !v)}>
+                {marchesOuverts ? "Replier" : `Afficher les ${marches.length}`}
+              </button>
+            )}
+          </h3>
+          {marchesOuverts && <div className="clist">{marches.map((i) => ligneCatalogue(i))}</div>}
+        </section>
+      )}
+      {trouves.length === 0 && (
+        <p className="empty">
+          {tous.length === 0 ? "Le catalogue est vide : ajoute une skill ou un agent, ou importe-les d'une machine." : "Aucun résultat pour ce filtre."}
+        </p>
+      )}
     </>
   );
 }
@@ -388,16 +421,19 @@ export function lignes(lus: Record<string, Lu>): Ligne[] {
   return [...par.values()].sort((a, b) => a.genre.localeCompare(b.genre) || a.nom.localeCompare(b.nom));
 }
 
-// shortcut: un inventaire (SFTP + claude plugin list) par machine, tous en même temps ; à limiter au-delà de quelques dizaines.
-function OuInstalle({ cat, machines }: { cat: Catalogue; machines: Machine[] }) {
-  const [lus, setLus] = useState<Record<string, Lu>>({});
-  const [filtre, setFiltre] = useState<GenreCatalogue | "tout">("tout");
-  const [ouvert, setOuvert] = useState<string | null>(null);
-  const [maj, setMaj] = useState<Item | null>(null);
-  const [tour, setTour] = useState(0);
-  const groupes = clusterGroups(machines);
+interface Inventaires {
+  lus: Record<string, Lu>;
+  lignes: Ligne[];
+  enLecture: number;
+  relire: () => void;
+}
 
+// shortcut: un inventaire (SFTP + claude plugin list) par machine, tous en même temps ; à limiter au-delà de quelques dizaines.
+function useInventaires(machines: Machine[], actif: boolean): Inventaires {
+  const [lus, setLus] = useState<Record<string, Lu>>({});
+  const [tour, setTour] = useState(0);
   useEffect(() => {
+    if (!actif) return;
     let vivant = true;
     setLus({});
     for (const m of machines)
@@ -410,16 +446,34 @@ function OuInstalle({ cat, machines }: { cat: Catalogue; machines: Machine[] }) 
     };
     // les machines ne changent pas pendant la lecture ; « Relire » relance
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tour]);
+  }, [tour, actif]);
+  const l = useMemo(() => lignes(lus), [lus]);
+  return { lus, lignes: l, enLecture: actif ? machines.filter((m) => !lus[m.id]).length : 0, relire: () => setTour((t) => t + 1) };
+}
 
-  const enLecture = machines.filter((m) => !lus[m.id]).length;
+const ORDRE: [GenreCatalogue, string][] = [
+  ["plugins", "Plugins"],
+  ["skills", "Skills"],
+  ["agents", "Agents"],
+];
+
+/** Tout ce qui est installé, au même endroit : une ligne par élément, et les machines qui l'ont. */
+function OuInstalle({ cat, machines, inv }: { cat: Catalogue; machines: Machine[]; inv: Inventaires }) {
+  const [filtre, setFiltre] = useState<GenreCatalogue | "tout">("tout");
+  const [maj, setMaj] = useState<Item | null>(null);
+  const { lus, enLecture, relire } = inv;
+
   const injoignables = machines.flatMap((m) => {
     const lu = lus[m.id];
     return lu && !lu.ok ? [{ m, erreur: lu.erreur }] : [];
   });
-  const liste = lignes(lus).filter((l) => filtre === "tout" || l.genre === filtre);
   const versionCatalogue = (l: Ligne) =>
     l.genre === "plugins" ? cat.plugins.find((p) => p.id === l.nom)?.version : cat.elements.find((e) => e.genre === l.genre && e.nom === l.nom)?.version;
+  const enRetard = (l: Ligne) => {
+    const vc = versionCatalogue(l);
+    return !!vc && Object.values(l.sur).flat().some((x) => (x.version ?? "?") !== vc);
+  };
+  const aMettreAJour = inv.lignes.filter(enRetard).length;
 
   return (
     <>
@@ -427,12 +481,15 @@ function OuInstalle({ cat, machines }: { cat: Catalogue; machines: Machine[] }) 
         <div className="row" role="group" aria-label="Genre">
           {GENRES.map(([g, label]) => (
             <button key={g} type="button" className="fchip" aria-pressed={filtre === g} onClick={() => setFiltre(g)}>
-              {label}
+              {label} <small>{g === "tout" ? inv.lignes.length : inv.lignes.filter((l) => l.genre === g).length}</small>
             </button>
           ))}
         </div>
-        <span className="note">{enLecture ? `Lecture de ${enLecture} machine${enLecture > 1 ? "s" : ""}…` : `${machines.length} machines lues`}</span>
-        <button className="btn" type="button" onClick={() => setTour((t) => t + 1)} disabled={enLecture > 0}>
+        <span className="note">
+          {enLecture ? `Lecture de ${enLecture} machine${enLecture > 1 ? "s" : ""}…` : `${machines.length} machines lues`}
+          {aMettreAJour > 0 && ` · ${aMettreAJour} à mettre à jour`}
+        </span>
+        <button className="btn" type="button" onClick={relire} disabled={enLecture > 0}>
           Relire
         </button>
       </div>
@@ -442,92 +499,60 @@ function OuInstalle({ cat, machines }: { cat: Catalogue; machines: Machine[] }) 
         </p>
       ))}
       {maj && <Installer item={maj} machines={machines} onClose={() => setMaj(null)} />}
-      <div className="tbl">
-        <table className="inst-tbl">
-          <thead>
-            <tr>
-              <th>Nom</th>
-              <th>Version</th>
-              {groupes.map((g) => (
-                <th key={g.id}>
-                  {g.titre} <small className="note">{g.machines.length}</small>
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {liste.map((l) => {
-              const cle = `${l.genre}/${l.nom}`;
-              const versions = [...new Set(Object.values(l.sur).flat().map((x) => x.version ?? "?"))];
-              const vc = versionCatalogue(l);
-              const enRetard = !!vc && versions.some((v) => v !== vc);
-              return [
-                <tr key={cle} className={ouvert === cle ? "open" : undefined}>
-                  <td>
-                    <button className="exp" type="button" aria-expanded={ouvert === cle} onClick={() => setOuvert(ouvert === cle ? null : cle)}>
-                      <span className="car" aria-hidden="true">
-                        ▸
-                      </span>
-                      <b className="mono">{l.nom}</b>
-                    </button>{" "}
-                    <span className="kind">{SINGULIER[l.genre]}</span>
-                  </td>
-                  <td className="mono">
-                    {versions.join(", ")}
-                    {enRetard && (
-                      <button
-                        className="btn small upd"
-                        type="button"
-                        title={`Le catalogue a la version ${vc}`}
-                        onClick={() => setMaj({ genre: l.genre, nom: l.nom, version: vc ?? null, description: "", source: "" })}
-                      >
-                        → {vc}
-                      </button>
-                    )}
-                  </td>
-                  {groupes.map((g) => {
-                    const k = g.machines.filter((x) => l.sur[x.machine.id]).length;
-                    return (
-                      <td key={g.id} className="covc">
-                        <div className="cov" aria-hidden="true">
-                          <span style={{ width: `${(k / g.machines.length) * 100}%` }} />
-                        </div>
-                        <small className="mono">
-                          {k}/{g.machines.length}
-                        </small>
-                      </td>
-                    );
-                  })}
-                </tr>,
-                ouvert === cle && (
-                  <tr key={`${cle}-d`} className="detail-row">
-                    <td colSpan={2 + groupes.length}>
-                      <ul className="detail">
-                        {machines.map((m) =>
-                          (l.sur[m.id] ?? []).map((x) => (
-                            <li key={`${m.id}${x.dossier}`}>
-                              <b>{m.name}</b> <span className="mono">{x.dossier === "~" ? "~/.claude" : x.dossier}</span>
-                              {x.version && <span className="note mono"> v{x.version}</span>}
-                            </li>
-                          )),
-                        )}
-                      </ul>
-                    </td>
-                  </tr>
-                ),
-              ];
-            })}
-            {liste.length === 0 && !enLecture && (
-              <tr>
-                <td colSpan={2 + groupes.length} className="empty">
-                  Rien d'installé pour ce filtre.
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      </div>
-      <p className="note">Ouvre une ligne pour voir chaque machine et son dossier. Une version plus récente au catalogue se réinstalle avec « → ».</p>
+      {ORDRE.filter(([g]) => filtre === "tout" || filtre === g).map(([g, titre]) => {
+        const liste = inv.lignes.filter((l) => l.genre === g);
+        if (liste.length === 0) return null;
+        return (
+          <section key={g} className="iliste" aria-label={`${titre} installés`}>
+            <h3 className="sec-h">
+              {titre} <small className="note">{liste.length}</small>
+            </h3>
+            <ul>
+              {liste.map((l) => {
+                const versions = [...new Set(Object.values(l.sur).flat().map((x) => x.version ?? "?"))];
+                const vc = versionCatalogue(l);
+                const [nom, marche] = l.genre === "plugins" ? l.nom.split("@") : [l.nom, undefined];
+                return (
+                  <li key={cleDe(l)} className="irow">
+                    <span className={`bico ${l.genre}`} aria-hidden="true">
+                      {l.genre === "skills" ? "S" : l.genre === "agents" ? "A" : "P"}
+                    </span>
+                    <span className="inom">
+                      <b className="mono">{nom}</b>
+                      {marche && <small className="note mono"> @{marche}</small>}
+                    </span>
+                    <span className="mono iver">
+                      {versions.map((v) => (v === "?" ? "—" : `v${v}`)).join(", ")}
+                      {enRetard(l) && (
+                        <button
+                          className="btn small upd"
+                          type="button"
+                          title={`Le catalogue a la version ${vc}`}
+                          onClick={() => setMaj({ genre: l.genre, nom: l.nom, version: vc ?? null, description: "", source: "" })}
+                        >
+                          → {vc}
+                        </button>
+                      )}
+                    </span>
+                    <span className="mchips" aria-label={`Machines qui ont ${l.nom}`}>
+                      {machines.flatMap((m) =>
+                        (l.sur[m.id] ?? []).map((x) => (
+                          <span key={`${m.id}${x.dossier}`} className="mchip" title={x.dossier === "~" ? "~/.claude" : x.dossier}>
+                            <span className="mdot" style={{ background: machineColor(machines, m.id) }} />
+                            {m.name}
+                            {x.dossier !== "~" && x.dossier !== "user" && <small className="mono"> {x.dossier}</small>}
+                          </span>
+                        )),
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        );
+      })}
+      {inv.lignes.length === 0 && !enLecture && <p className="empty">Rien d'installé pour l'instant : choisis dans le catalogue.</p>}
     </>
   );
 }
