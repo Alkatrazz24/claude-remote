@@ -3,6 +3,7 @@ et comment il traduit les messages reçus, sans jamais lancer Claude Code."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -298,12 +299,25 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
     (claude / "skills" / "sauvegarde").mkdir(parents=True)
     (claude / "skills" / "sauvegarde" / "SKILL.md").write_text("---\nname: sauvegarde\n---\nrestic")
     (claude / "CLAUDE.md").write_text("# s01\nCluster de calcul.\n")
+    # Plugins installés par `claude plugin install` : portée user, ou projet contenant le dossier de travail.
+    cache = claude / "plugins" / "cache"
+    for nom in ("ponytail", "projet", "ailleurs", "coupe"):
+        (cache / nom).mkdir(parents=True)
+    installes = {
+        "ponytail@ponytail": [{"scope": "user", "installPath": str(cache / "ponytail")}],
+        "projet@m": [{"scope": "local", "projectPath": "/root", "installPath": str(cache / "projet")}],
+        "ailleurs@m": [{"scope": "local", "projectPath": "/opt/x", "installPath": str(cache / "ailleurs")}],
+        "coupe@m": [{"scope": "user", "installPath": str(cache / "coupe")}],
+    }
+    (claude / "plugins" / "installed_plugins.json").write_text(json.dumps({"version": 2, "plugins": installes}))
+    (claude / "settings.json").write_text(json.dumps({"enabledPlugins": {"coupe@m": False}}))
 
     vus: list[Path] = []
     sdk = FakeSDK(result())
 
     async def query_fn(*, prompt: str, options: ClaudeAgentOptions) -> AsyncIterator[Any]:
         plugin = Path(options.plugins[0]["path"])
+        assert [Path(p["path"]).name for p in options.plugins[1:]] == ["ponytail", "projet"]
         vus.append(plugin)
         assert (plugin / "skills" / "sauvegarde" / "SKILL.md").read_text().endswith("restic")
         assert (plugin / ".claude-plugin" / "plugin.json").is_file()
