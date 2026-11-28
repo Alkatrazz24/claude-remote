@@ -115,7 +115,10 @@ export interface SessionNode extends Session {
   en_attente: number;
 }
 
-export type LiveMessage = { type: "session"; session: Session } | { type: "event"; event: SessionEvent };
+export type LiveMessage =
+  | { type: "session"; session: Session }
+  | { type: "event"; event: SessionEvent }
+  | { type: "sessions_deleted"; ids: string[] };
 
 export const ACTIVE: ReadonlySet<SessionStatus> = new Set(["running", "waiting_approval", "waiting_input"]);
 

@@ -111,6 +111,7 @@ export const api = {
   events: (id: string, after = 0) => call<SessionEvent[]>("GET", `/api/sessions/${id}/events?after=${after}`),
   create: (data: SessionCreate) => call<Session>("POST", "/api/sessions", data),
   tree: () => call<SessionNode[]>("GET", "/api/sessions/tree"),
+  deleteSession: (id: string) => call<{ supprimees: string[] }>("DELETE", `/api/sessions/${id}`),
   // Session principale sur le nœud de contact, mise en place d'un coup (ou celle déjà ouverte).
   principal: (data: { prompt?: string; cwd?: string; reglages?: Partial<Reglages> } = {}) =>
     call<Session>("POST", "/api/principal", data),
