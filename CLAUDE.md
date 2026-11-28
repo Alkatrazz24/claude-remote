@@ -38,6 +38,22 @@ Installés au niveau du projet (`.claude/`), proposés à l'ouverture du dépôt
   dans `graphify-out/` (ignoré par git). Installer l'outil une fois : `uv tool install graphifyy==0.9.122`,
   puis `/graphify .` dans Claude Code. Sans l'outil installé, ses crochets ne font rien.
 
+Plugins du marché officiel d'Anthropic (`claude-plugins-official`, connu par défaut de Claude Code), activés dans
+`.claude/settings.json` :
+
+- **pyright-lsp** et **typescript-lsp** : serveurs de langage pour `server/` et `web/` (diagnostics, définitions,
+  références). Ils demandent leurs binaires dans le `PATH` : `npm install -g pyright typescript-language-server typescript`.
+- **agent-sdk-dev** : aide au Claude Agent SDK, sur lequel repose le serveur.
+- **security-guidance** : rappels sur les motifs dangereux à chaque édition, et relecture de sécurité du diff en fin de
+  tour et à chaque commit. Ces relectures utilisent la connexion Claude Code (abonnement) et consomment des messages.
+  Elles demandent Python 3.8 ou plus.
+- **plugin-dev** et **skill-creator** : pour écrire les futurs plugins et skills de claude-remote.
+- **playwright** : serveur MCP Playwright (Microsoft) pour piloter l'interface dans un navigateur, en plus des tests
+  `npm run e2e`. Il se lance par `npx @playwright/mcp@latest`.
+
+Pour couper un plugin chez soi sans toucher au dépôt : `/plugin`, ou `"<nom>@claude-plugins-official": false` dans
+`.claude/settings.local.json`.
+
 Règles graphify :
 - Quand `graphify-out/graph.json` existe, lancer `graphify query "<question>"` avant la première recherche ou
   lecture de fichier source pour une question sur le code, et mettre cette règle dans chaque consigne de

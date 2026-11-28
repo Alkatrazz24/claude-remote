@@ -8,3 +8,6 @@ __pycache__/
 
 # graphify : graphe de connaissances généré localement
 graphify-out/
+
+# Réglages Claude Code personnels
+.claude/settings.local.json
