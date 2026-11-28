@@ -1,22 +1,4 @@
-:root {
-  --bg: #f4f6f9; --panel: #ffffff; --panel-2: #eef1f6; --line: #d9dfe8; --fg: #18202c; --muted: #5b6676;
-  --accent: #2a4fc7; --accent-soft: #e5ebfb;
-  --m1: #127a86; --m2: #8448c9; --m3: #b5582a; --m4: #4a7a1f;
-  --ok: #1f8a4c; --warn: #b26a00; --crit: #c0392b; --run: #2a4fc7; --idle: #8a94a3;
-  --ok-bg: #e3f4ea; --warn-bg: #fbefd9; --run-bg: #e5ebfb; --idle-bg: #eceff3; --crit-bg: #fbe4e1;
-  --f-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
-}
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #11151c; --panel: #171c25; --panel-2: #1e2430; --line: #2c3442; --fg: #e5e9f0; --muted: #98a2b3;
-  --accent: #7d9bff; --accent-soft: #232d4a; --m1: #3fb8c4; --m2: #b58cf0; --m3: #e88a5a; --m4: #8cc152;
-  --ok: #4fc07e; --warn: #e6a640; --crit: #ef6b5b; --run: #7d9bff; --idle: #7b8596;
-  --ok-bg: #173323; --warn-bg: #3a2c12; --run-bg: #232d4a; --idle-bg: #232a35; --crit-bg: #3d1c19; color-scheme: dark } }
-:root[data-theme="dark"] {
-  --bg: #11151c; --panel: #171c25; --panel-2: #1e2430; --line: #2c3442; --fg: #e5e9f0; --muted: #98a2b3;
-  --accent: #7d9bff; --accent-soft: #232d4a; --m1: #3fb8c4; --m2: #b58cf0; --m3: #e88a5a; --m4: #8cc152;
-  --ok: #4fc07e; --warn: #e6a640; --crit: #ef6b5b; --run: #7d9bff; --idle: #7b8596;
-  --ok-bg: #173323; --warn-bg: #3a2c12; --run-bg: #232d4a; --idle-bg: #232a35; --crit-bg: #3d1c19; color-scheme: dark }
+/* Les tokens (couleurs, polices, durées) sont dans theme/tokens.css, le mouvement dans theme/motion.css. */
 
 * { box-sizing: border-box }
 html, body { height: 100% }
@@ -150,16 +132,14 @@ td { font-variant-numeric: tabular-nums }
 .typing { display: flex; align-items: center; gap: 8px; font-size: .8rem; color: var(--muted) }
 .typing span.d { display: inline-flex; gap: 3px }
 .typing span.d i { width: 6px; height: 6px; border-radius: 50%; background: var(--mc, var(--accent)); display: block }
-.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 0); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: .86rem; box-shadow: 0 6px 24px rgba(0,0,0,.18); z-index: 20; max-width: calc(100% - 32px) }
+.toast { position: fixed; left: 50%; bottom: calc(20px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 0); background: var(--fg); color: var(--bg); padding: 8px 16px; border-radius: 8px; font-size: .86rem; box-shadow: var(--shadow-2); z-index: 20; max-width: calc(100% - 32px) }
 .launch { list-style: none; margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; gap: 8px; max-width: 760px }
 .launch li { display: flex; gap: 10px; align-items: center; color: var(--muted) }
 .launch li .ic { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); flex: none; display: grid; place-items: center; font-size: 10px; line-height: 1 }
 .launch li.cur { color: var(--fg) } .launch li.cur .ic { border-color: var(--accent); border-top-color: transparent }
 .launch li.ok { color: var(--fg) } .launch li.ok .ic { border-color: var(--ok); background: var(--ok); color: var(--panel) }
 @media (prefers-reduced-motion: no-preference) {
-  .screen > * { animation: fadeUp .28s ease-out both }
-  .screen > *:nth-child(2) { animation-delay: .06s }
-  [data-new] { animation: msgIn .42s cubic-bezier(.2,.7,.3,1) both; animation-delay: calc(var(--d, 0) * 380ms) }
+    [data-new] { animation: msgIn .42s cubic-bezier(.2,.7,.3,1) both; animation-delay: calc(var(--d, 0) * 380ms) }
   .typing span.d i { animation: bounce 1.1s ease-in-out infinite } .typing span.d i:nth-child(2) { animation-delay: .15s } .typing span.d i:nth-child(3) { animation-delay: .3s }
   .toast { animation: toastIn .3s ease-out both }
   .launch li.cur .ic { animation: spin .8s linear infinite }
@@ -246,5 +226,5 @@ a.btn.primary { color: var(--panel) }
 
 /* Terminal de secours */
 .term-pad { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 110px); min-height: 320px }
-.term { flex: 1; min-height: 0; background: #11151c; border-radius: 8px; padding: 8px; overflow: hidden }
+.term { flex: 1; min-height: 0; background: var(--term-bg); border-radius: 8px; padding: 8px; overflow: hidden }
 .term .xterm { height: 100% }

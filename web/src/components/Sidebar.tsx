@@ -2,6 +2,7 @@ import { BASE } from "../api";
 import { machineColor } from "../labels";
 import type { Live } from "../state";
 import { treeOrder } from "../tree";
+import { ThemeToggle } from "./ThemeToggle";
 import type { Machine, Session } from "../types";
 
 interface Props {
@@ -70,6 +71,7 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
           {live === "open" ? "En direct" : live === "connecting" ? "Connexion…" : "Reconnexion…"}
         </span>
         Claude Code tourne avec ton abonnement, sur chaque machine.
+        <ThemeToggle />
       </div>
     </aside>
   );
