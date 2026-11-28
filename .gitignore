@@ -11,3 +11,6 @@ graphify-out/
 
 # Réglages Claude Code personnels
 .claude/settings.local.json
+
+# Cibles SSH de scripts/outillage.sh (utilisateur@hote:chemin), propres à chacun
+.outillage-cibles

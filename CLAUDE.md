@@ -54,6 +54,19 @@ Plugins du marché officiel d'Anthropic (`claude-plugins-official`, connu par d�
 Pour couper un plugin chez soi sans toucher au dépôt : `/plugin`, ou `"<nom>@claude-plugins-official": false` dans
 `.claude/settings.local.json`.
 
+Installer, mettre à jour et vérifier tout cet outillage en une commande, sur son poste puis sur les machines
+cibles par SSH (cibles en arguments `--ssh utilisateur@hote:chemin`, ou une par ligne dans `.outillage-cibles`,
+ignoré par git) :
+
+```bash
+scripts/outillage.sh [--verifier] [--tests]      # Linux, macOS
+.\scripts\outillage.ps1 [--verifier] [--tests]   # Windows (passe par le bash de Git)
+```
+
+Le script fait `git pull`, installe graphify, les serveurs de langage et les plugins (portée `local`, dans
+`.claude/settings.local.json`), puis vérifie chaque élément, construit le graphe et teste les crochets.
+`--tests` lance aussi pytest et Vitest. Il ne consomme pas l'abonnement Claude.
+
 Règles graphify :
 - Quand `graphify-out/graph.json` existe, lancer `graphify query "<question>"` avant la première recherche ou
   lecture de fichier source pour une question sur le code, et mettre cette règle dans chaque consigne de
