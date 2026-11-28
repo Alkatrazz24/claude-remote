@@ -182,10 +182,19 @@ def ssh_command(
     """`ssh -T [-J <rebond>] -- <cible> <commande>`, sans mot de passe (clé SSH uniquement). Le rebond
     joint un nœud que seul un autre voit (un nœud derrière son serveur). `--` empêche une cible de passer
     pour une option."""
-    args = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
-    if via:
-        args += ["-J", via]
+    args = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", *option_rebond(ssh, via)]
     return [*args, "--", ssh_destination(target), command]
+
+
+def option_rebond(ssh: Sequence[str], via: str | None) -> list[str]:
+    """Le passage par `via` (comme `ssh -J`), mais avec la même commande ssh, donc la clé de l'app : `-J`
+    ne transmet ni `-i` ni les `-o` au rebond, qui ne reçoit alors que les clés par défaut du compte.
+    Les guillemets doubles et `%%` sont compris par OpenSSH sous Linux, macOS et Windows."""
+    if not via:
+        return []
+    mots = [m.replace("%", "%%") for m in ssh]
+    texte = " ".join(f'"{m}"' if " " in m else m for m in mots)
+    return ["-o", f"ProxyCommand={texte} -o BatchMode=yes -W %h:%p -- {ssh_destination(via)}"]
 
 
 def ssh_destination(target: str) -> str:

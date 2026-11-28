@@ -52,6 +52,8 @@ if "refus" in cible:
     sys.exit(255)
 if "nu" in cible:
     print("absent"); print("absent")
+elif "claude-seul" in cible:
+    print("absent"); print("2.1.400 (Claude Code)")
 else:
     print("claude-remote 0.1.0"); print("2.1.400 (Claude Code)")
 """
@@ -231,6 +233,7 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
         {**noeud, "id": "n3", "parent_id": None},  # un nœud a toujours un serveur
         {**serveur, "id": "s02", "parent_id": "s01"},  # un serveur ne se rattache à rien
         {**serveur, "id": "s03", "ssh_target": None},  # sans cible SSH
+        {**serveur, "id": "s04", "ssh_target": "-oProxyCommand=x"},  # se ferait passer pour une option de ssh
     ):
         assert (await c.post("/api/machines", json=mauvais)).status_code == 422, mauvais
 
@@ -238,6 +241,17 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
     assert r.json()["ok"] and r.json()["claude_code"] == "2.1.400 (Claude Code)"
     m = store.get_machine("gpu-1")
     assert m is not None and m.claude_code_version == "2.1.400 (Claude Code)" and m.last_seen
+
+    # Claude Code déjà là, mais pas claude-remote : la machine n'est pas prête, le bouton Installer reste.
+    # (Et un nom d'hôte avec un tiret, comme noeud-a1, est accepté.)
+    seul = {**serveur, "id": "s02", "name": "s02", "ssh_target": "root@claude-seul"}
+    r = await c.post("/api/machines", json=seul)
+    assert r.status_code == 201, r.text
+    r = await c.post("/api/machines/s02/test")
+    assert r.json()["ok"] and r.json()["claude_code"] == "2.1.400 (Claude Code)" and r.json()["claude_remote"] is None
+    m = store.get_machine("s02")
+    assert m is not None and m.claude_code_version is None and m.last_seen
+    assert (await c.delete("/api/machines/s02")).status_code == 204
 
     assert (await c.delete("/api/machines/s01")).status_code == 409  # gpu-1 y est rattaché
     assert (await c.delete("/api/machines/poste")).status_code == 409

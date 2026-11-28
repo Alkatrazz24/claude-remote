@@ -57,7 +57,7 @@ class EventType(StrEnum):
 
 # Une destination SSH (`utilisateur@hôte`, `hôte`, `utilisateur@hôte:port` pour un rebond) : ni espace, ni
 # tiret au début, pour qu'elle ne puisse jamais passer pour une option de `ssh`.
-SSH_DEST = r"^[A-Za-z0-9_.@:\[\]%+]+$"
+SSH_DEST = r"^[A-Za-z0-9_.@:\[\]%+][A-Za-z0-9_.@:\[\]%+-]*$"
 
 
 class Machine(BaseModel):
