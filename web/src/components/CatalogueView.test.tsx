@@ -27,7 +27,7 @@ test("installer une skill sur tout un cluster, dans un dossier de projet", async
     { machine_id: "s01", ok: true, erreur: null },
     { machine_id: "gpu-1", ok: false, erreur: "clé de l'app refusée" },
   ]);
-  render(<CatalogueView machines={machines} tab="banque" />);
+  render(<CatalogueView machines={machines} tab="banque" onCreated={vi.fn()} />);
   const carte = await screen.findByRole("article", { name: "skill systemd" });
   expect(within(carte).getByText("v1.4.0")).toBeInTheDocument();
   await userEvent.click(within(carte).getByRole("button", { name: "Installer…" }));
@@ -48,7 +48,7 @@ test("où c'est installé : par cluster, avec la version en retard sur le catalo
       ? Promise.reject(new Error("pas de réponse"))
       : Promise.resolve({ skills: [{ nom: "systemd", version: id === "s01" ? "1.3.0" : "1.4.0", dossier: "~" }], agents: [], plugins: [], erreur_plugins: null }),
   );
-  render(<CatalogueView machines={machines} tab="installe" />);
+  render(<CatalogueView machines={machines} tab="installe" onCreated={vi.fn()} />);
   expect(await screen.findByText("gpu-1 : pas de réponse")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "→ 1.4.0" })).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: /systemd/ }));

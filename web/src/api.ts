@@ -2,12 +2,14 @@ import type {
   Approval,
   Atelier,
   AtelierGenre,
+  AgentCommun,
   Catalogue,
   CatalogueElement,
   GenreCatalogue,
   Inventaire,
   Machine,
   ResultatInstallation,
+  Variante,
   TerminalAction,
   MachineCheck,
   MachineCreate,
@@ -121,6 +123,17 @@ export const api = {
     call<void>("DELETE", `/api/catalogue/${genre}/${encodeURIComponent(nom)}`),
   importCatalogue: (genre: "skills" | "agents", nom: string, machineId: string) =>
     call<CatalogueElement>("POST", `/api/catalogue/${genre}/${encodeURIComponent(nom)}/importer/${machineId}`),
+  // Agents communs et leurs variantes par serveur (posées sur le serveur, et ses nœuds si demandé).
+  agents: () => call<AgentCommun[]>("GET", "/api/agents"),
+  saveVariante: (nom: string, serveur: string, consignes: string, noeuds: boolean) =>
+    call<ResultatInstallation[]>("PUT", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`, { consignes, noeuds }),
+  deleteVariante: (nom: string, serveur: string) =>
+    call<ResultatInstallation[]>("DELETE", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}`),
+  appliquerAgent: (nom: string) => call<ResultatInstallation[]>("POST", `/api/agents/${encodeURIComponent(nom)}/appliquer`),
+  relireVariante: (nom: string, serveur: string) =>
+    call<Variante>("POST", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/relire`),
+  demandeVariante: (nom: string, serveur: string, consigne: string) =>
+    call<Session>("POST", `/api/agents/${encodeURIComponent(nom)}/variantes/${serveur}/demande`, { consigne }),
   inventaire: (id: string) => call<Inventaire>("GET", `/api/machines/${id}/inventaire`),
   installer: (genre: GenreCatalogue, nom: string, machines: string[], dossier: string | null) =>
     call<ResultatInstallation[]>("POST", "/api/catalogue/installer", { genre, nom, machines, dossier }),

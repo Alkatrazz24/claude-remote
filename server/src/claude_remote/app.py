@@ -35,6 +35,7 @@ from .acces import (
     terminal,
     verifier,
 )
+from .agents import composer, consigne_variante, extraire
 from .catalogue import chemin as chemin_catalogue
 from .catalogue import (
     commande_plugin,
@@ -55,6 +56,7 @@ from .manager import SessionError, SessionManager
 from .models import (
     NOM_ATELIER,
     PLUGIN_ID,
+    AgentCommun,
     Approval,
     ApprovalAnswer,
     Atelier,
@@ -81,6 +83,9 @@ from .models import (
     SessionCreate,
     SessionKind,
     SessionNode,
+    Variante,
+    VarianteDemande,
+    VarianteTexte,
 )
 
 # Au-delà, une installation lancée depuis l'interface est arrêtée (secondes).
@@ -373,6 +378,119 @@ def create_app(
                 return await _installer_sur(m, lot, contenu)
 
         return list(await asyncio.gather(*(une(m) for m in machines)))
+
+    # Agents communs (les agents du catalogue) et leurs variantes par serveur.
+    def _commun(nom: str) -> CatalogueElement:
+        e = store.get_catalogue("agents", nom)
+        if e is None:
+            raise HTTPException(404, f"l'agent {nom} n'est pas dans le catalogue")
+        return e
+
+    def _variante(nom: str, serveur: str) -> Variante:
+        v = next((v for a, v in store.variantes(nom) if v.serveur == serveur), None)
+        if v is None:
+            raise HTTPException(404, f"pas de variante de {nom} pour {serveur}")
+        return v
+
+    def _cibles(serveur: str, noeuds: bool) -> list[str]:
+        return [serveur, *([m.id for m in store.list_machines() if m.parent_id == serveur] if noeuds else [])]
+
+    async def _poser(nom: str, ids: list[str], contenu: str) -> list[ResultatInstallation]:
+        lot = InstallationLot(genre="agents", nom=nom, machines=ids)
+        return list(await asyncio.gather(*(_installer_sur(_machine(i), lot, contenu) for i in ids)))
+
+    @app.get("/api/agents", dependencies=api)
+    async def list_agents() -> list[AgentCommun]:
+        par_agent: dict[str, list[Variante]] = {}
+        for agent, v in store.variantes():
+            par_agent.setdefault(agent, []).append(v)
+        return [
+            AgentCommun(
+                nom=e.nom,
+                description=e.description,
+                version=e.version,
+                contenu=e.contenu,
+                variantes=par_agent.get(e.nom, []),
+            )
+            for e in store.list_catalogue()
+            if e.genre == "agents"
+        ]
+
+    @app.put("/api/agents/{nom}/variantes/{serveur}", dependencies=api)
+    async def put_variante(
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)], serveur: str, data: VarianteTexte
+    ) -> list[ResultatInstallation]:
+        """Enregistre la variante et la pose sur le serveur (et ses nœuds si demandé) : agent commun + indications."""
+        commun, m = _commun(nom), _machine(serveur)
+        ancienne = next((v for a, v in store.variantes(nom) if v.serveur == m.id), None)
+        v = store.put_variante(nom, Variante(serveur=m.id, consignes=data.consignes, noeuds=data.noeuds))
+        res = await _poser(nom, _cibles(m.id, v.noeuds), composer(commun.contenu, m.id, v.consignes))
+        if ancienne and ancienne.noeuds and not v.noeuds:  # les nœuds reviennent à l'agent commun
+            res += await _poser(nom, _cibles(m.id, True)[1:], commun.contenu)
+        return res
+
+    @app.delete("/api/agents/{nom}/variantes/{serveur}", dependencies=api)
+    async def delete_variante(
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)], serveur: str
+    ) -> list[ResultatInstallation]:
+        """Retire la variante : le serveur (et ses nœuds) reviennent à l'agent commun."""
+        commun, v = _commun(nom), _variante(nom, serveur)
+        store.delete_variante(nom, serveur)
+        return await _poser(nom, _cibles(serveur, v.noeuds), commun.contenu)
+
+    @app.post("/api/agents/{nom}/appliquer", dependencies=api)
+    async def appliquer_agent(nom: Annotated[str, FastPath(pattern=NOM_ATELIER)]) -> list[ResultatInstallation]:
+        """Après un changement de l'agent commun : repose chaque variante, qui en hérite."""
+        commun, res = _commun(nom), []
+        for _, v in store.variantes(nom):
+            res += await _poser(nom, _cibles(v.serveur, v.noeuds), composer(commun.contenu, v.serveur, v.consignes))
+        return res
+
+    @app.post("/api/agents/{nom}/variantes/{serveur}/relire", dependencies=api)
+    async def relire_variante(nom: Annotated[str, FastPath(pattern=NOM_ATELIER)], serveur: str) -> Variante:
+        """Reprend les indications depuis le fichier du serveur (après une modification par son Claude)."""
+        _commun(nom)
+        m = _machine(serveur)
+        with _ssh_502():
+            if m.role is MachineRole.CONTACT:
+                texte = lire_local("agents", nom)
+            else:
+                a = _acces()
+                atelier = await lire_atelier(m, rebond(m, store.get_machine), a.cle, a.known_hosts)
+                texte = next((i.contenu for i in atelier.agents if i.nom == nom), None)
+        consignes = extraire(texte or "")
+        if consignes is None:
+            raise HTTPException(404, f"le fichier de {nom} sur {m.id} n'a pas de section de variante")
+        ancienne = next((v for a, v in store.variantes(nom) if v.serveur == m.id), None)
+        return store.put_variante(
+            nom, Variante(serveur=m.id, consignes=consignes, noeuds=bool(ancienne and ancienne.noeuds))
+        )
+
+    @app.post("/api/agents/{nom}/variantes/{serveur}/demande", status_code=201, dependencies=api)
+    async def demande_variante(
+        nom: Annotated[str, FastPath(pattern=NOM_ATELIER)], serveur: str, data: VarianteDemande
+    ) -> Session:
+        """Ouvre une session sur le serveur, dont le Claude modifie les indications de la variante dans le fichier
+        de l'agent ; l'écriture passe par le garde-fou, et l'accord demandé montre le changement."""
+        _variante(nom, serveur)
+        m = _machine(serveur)
+        if m.role is MachineRole.CONTACT:
+            maison = str(Path.home())
+        else:
+            a = _acces()
+            with _ssh_502():
+                maison = await dossier_personnel(m, rebond(m, store.get_machine), a.cle, a.known_hosts)
+        chemin = f"{maison.rstrip('/')}/{chemin_catalogue('agents', nom, None)}"
+        return await manager.create(
+            SessionCreate(
+                kind=SessionKind.INDEPENDENT,
+                machine_id=m.id,
+                prompt=consigne_variante(nom, m.id, chemin, data.consigne),
+                title=f"Agent {nom} · {m.id}"[:120],
+                cwd=maison,
+                on_node=m.role is not MachineRole.CONTACT,
+            )
+        )
 
     @app.get("/api/sessions", dependencies=api)
     async def list_sessions() -> list[Session]:

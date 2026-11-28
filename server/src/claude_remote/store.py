@@ -26,6 +26,7 @@ from .models import (
     Session,
     SessionKind,
     SessionStatus,
+    Variante,
 )
 
 SCHEMA = """
@@ -75,6 +76,14 @@ CREATE TABLE IF NOT EXISTS catalogue (
     contenu TEXT NOT NULL,
     maj TEXT NOT NULL,
     PRIMARY KEY (genre, nom)
+);
+CREATE TABLE IF NOT EXISTS variantes (
+    agent TEXT NOT NULL,
+    serveur TEXT NOT NULL,
+    consignes TEXT NOT NULL,
+    noeuds INTEGER NOT NULL DEFAULT 0,
+    maj TEXT NOT NULL,
+    PRIMARY KEY (agent, serveur)
 );
 -- Dossiers de projet où l'app a installé une skill ou un agent (le ~/.claude du compte est toujours lu).
 CREATE TABLE IF NOT EXISTS installations (
@@ -186,6 +195,34 @@ class Store:
     def delete_catalogue(self, genre: str, nom: str) -> bool:
         with self._lock, self._db:
             cur = self._db.execute("DELETE FROM catalogue WHERE genre = ? AND nom = ?", (genre, nom))
+        return cur.rowcount > 0
+
+    def variantes(self, agent: str | None = None) -> list[tuple[str, Variante]]:
+        """(agent, variante), pour un agent ou pour tous."""
+        sql, args = "SELECT * FROM variantes", list[str]()
+        if agent is not None:
+            sql, args = sql + " WHERE agent = ?", [agent]
+        rows = self._db.execute(sql + " ORDER BY agent, serveur", args).fetchall()
+        return [
+            (
+                r["agent"],
+                Variante(serveur=r["serveur"], consignes=r["consignes"], noeuds=bool(r["noeuds"]), maj=r["maj"]),
+            )
+            for r in rows
+        ]
+
+    def put_variante(self, agent: str, v: Variante) -> Variante:
+        v = v.model_copy(update={"maj": now()})
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT OR REPLACE INTO variantes (agent, serveur, consignes, noeuds, maj) VALUES (?, ?, ?, ?, ?)",
+                (agent, v.serveur, v.consignes, int(v.noeuds), v.maj),
+            )
+        return v
+
+    def delete_variante(self, agent: str, serveur: str) -> bool:
+        with self._lock, self._db:
+            cur = self._db.execute("DELETE FROM variantes WHERE agent = ? AND serveur = ?", (agent, serveur))
         return cur.rowcount > 0
 
     def add_installation(self, machine_id: str, dossier: str) -> None:

@@ -271,6 +271,32 @@ class ResultatInstallation(BaseModel):
     erreur: str | None = None
 
 
+class Variante(BaseModel):
+    """Ce qu'un serveur ajoute à un agent commun."""
+
+    serveur: str
+    consignes: str
+    noeuds: bool = False  # appliquée aussi aux nœuds du serveur
+    maj: str | None = None
+
+
+class AgentCommun(BaseModel):
+    nom: str
+    description: str = ""
+    version: str | None = None
+    contenu: str
+    variantes: list[Variante]
+
+
+class VarianteTexte(BaseModel):
+    consignes: str = Field(max_length=50_000)
+    noeuds: bool = False
+
+
+class VarianteDemande(BaseModel):
+    consigne: str = Field(min_length=1, max_length=10_000)
+
+
 class PrincipalCreate(BaseModel):
     """Mettre en place la session principale d'un coup : sur le nœud de contact, avec une consigne par défaut."""
 

@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { api } from "../api";
-import type { Catalogue, GenreCatalogue, Inventaire, Machine, ResultatInstallation } from "../types";
+import type { Catalogue, GenreCatalogue, Inventaire, Machine, ResultatInstallation, Session } from "../types";
+import { AgentsTab } from "./AgentsTab";
 import { useToast } from "./bits";
 import { clusterGroups } from "./MachinesView";
 
-export type CatalogueTab = "banque" | "installe";
+export type CatalogueTab = "banque" | "installe" | "agents";
 const TABS: [CatalogueTab, string][] = [
   ["banque", "Catalogue"],
   ["installe", "Où c'est installé"],
+  ["agents", "Agents communs et variantes"],
 ];
 const GENRES: [GenreCatalogue | "tout", string][] = [
   ["tout", "Tout"],
@@ -37,10 +39,11 @@ export function items(cat: Catalogue): Item[] {
 interface Props {
   machines: Machine[];
   tab: CatalogueTab;
+  onCreated: (s: Session) => void;
 }
 
 /** « Plugins et skills » : tout ce qui peut s'installer, sa version, et où c'est installé. */
-export function CatalogueView({ machines, tab }: Props) {
+export function CatalogueView({ machines, tab, onCreated }: Props) {
   const [cat, setCat] = useState<Catalogue | null>(null);
   const [erreur, setErreur] = useState<string | null>(null);
   const recharger = () =>
@@ -74,9 +77,10 @@ export function CatalogueView({ machines, tab }: Props) {
         ))}
       </nav>
       {erreur && <p className="mnote err">{erreur}</p>}
-      {!cat && !erreur && <p className="empty">Lecture du catalogue…</p>}
+      {!cat && !erreur && tab !== "agents" && <p className="empty">Lecture du catalogue…</p>}
       {cat && tab === "banque" && <Banque cat={cat} machines={machines} onChanged={recharger} />}
       {cat && tab === "installe" && <OuInstalle cat={cat} machines={machines} />}
+      {tab === "agents" && <AgentsTab machines={machines} onCreated={onCreated} />}
     </div>
   );
 }
