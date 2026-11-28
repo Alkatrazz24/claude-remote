@@ -333,6 +333,31 @@ ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .deployer { margin-top: 8px; display: flex; flex-direction: column; gap: 8px }
 .ckl { display: flex; flex-wrap: wrap; gap: 6px 14px }
 .ckl label { display: flex; align-items: center; gap: 6px }
+
+/* Plugins et skills : listes compactes, une ligne par élément */
+.sec-h { display: flex; align-items: center; gap: 8px; margin: 18px 0 8px; font-size: .95rem; font-weight: 600 }
+.clist { display: flex; flex-direction: column; gap: 6px }
+.crow { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; background: var(--panel) }
+.crow .cmain { min-width: 0 }
+.crow .cdesc { margin: 2px 0 0; font-size: .84rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.crow .acts { display: flex; gap: 6px; flex-wrap: nowrap }
+.badge { font-size: .72rem; border-radius: 999px; padding: 1px 8px; background: var(--ok-bg); color: var(--ok); white-space: nowrap }
+.iliste ul { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel) }
+.irow { display: grid; grid-template-columns: 28px minmax(140px, 1fr) 170px minmax(0, 2fr); gap: 12px; align-items: center; padding: 8px 12px; border-top: 1px solid var(--line) }
+.irow:first-child { border-top: 0 }
+.irow .inom { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.irow .iver { white-space: nowrap; font-size: .82rem }
+.mchips { display: flex; flex-wrap: wrap; gap: 4px 6px }
+.mchip { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--line); border-radius: 999px; padding: 1px 9px; font-size: .78rem; background: var(--panel-2); white-space: nowrap }
+@media (max-width: 760px) {
+  .irow { grid-template-columns: 28px minmax(0, 1fr) }
+  .irow .mchips, .irow .iver { grid-column: 2 }
+  .crow { grid-template-columns: 28px minmax(0, 1fr) }
+  .crow .acts { grid-column: 2 }
+}
+.bico.agents { grid-template-columns: none; gap: 0; margin-top: 0 } /* ne pas hériter de la grille .agents */
+.irow .iver { display: flex; align-items: center; gap: 6px }
+.irow .iver .upd { margin-left: 0 }
 .ckl.colonne { list-style: none; padding: 0; margin: 0; flex-direction: column; flex-wrap: nowrap; max-height: 320px; overflow: auto }
 .ckl.colonne .note { margin-left: auto; padding-left: 12px }
 .nettoyer { margin-top: 16px }
