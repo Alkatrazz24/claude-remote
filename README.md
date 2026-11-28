@@ -15,6 +15,29 @@ avec **ton propre abonnement Claude** (aucune clé d'API).
 | [`server/`](server/README.md) | Serveur Python : API, base SQLite, pilotage de Claude Code (Claude Agent SDK), faux Claude pour les tests |
 | [`web/`](web/README.md) | Interface React + TypeScript, servie par le serveur une fois construite |
 
+## Installer sur une machine (Linux avec systemd)
+
+Une commande, en root, sur la machine qui servira l'interface :
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh | sudo bash
+```
+
+Le script installe uv (qui fournit Python 3.12) et Node.js 22 s'ils manquent, clone le dépôt dans
+`/opt/claude-remote`, construit l'interface et le serveur, crée le mot de passe de l'interface dans
+`/etc/claude-remote/env` (0600) et lance le service `claude-remote`. Le relancer met à jour l'installation.
+Options : `--ref <commit>`, `--host`, `--port`, `--sans-service`, `--desinstaller` (voir `--help`).
+
+Seule étape à la main, une fois : connecter Claude Code en root avec ton abonnement (`claude` puis `/login`).
+Le script ne lit jamais ces identifiants.
+
+Par défaut, l'interface n'écoute que sur la machine elle-même. Depuis ton poste :
+
+```bash
+ssh -L 8790:127.0.0.1:8790 root@<machine>
+# puis http://127.0.0.1:8790, mot de passe : sudo grep CLAUDE_REMOTE_TOKEN /etc/claude-remote/env
+```
+
 ## Essayer en local (faux Claude, rien n'est envoyé à Anthropic)
 
 ```bash
