@@ -1,0 +1,52 @@
+/* Tokens de l'interface : couleurs, typographie, formes, ombres et mouvement.
+   Toute couleur ou durée de l'app passe par une de ces variables, jamais par une valeur en dur.
+   Le thème sombre suit le système, sauf si <html data-theme="light|dark"> force un choix. */
+:root {
+  /* surfaces et texte */
+  --bg: #f2f4f8; --panel: #ffffff; --panel-2: #eaeef4; --line: #d3dae5; --fg: #152031; --muted: #5a6779;
+  --accent: #2552b8; --accent-fg: #ffffff; --accent-soft: #e0e8f9;
+  /* états */
+  --ok: #1d7f55; --warn: #a86400; --crit: #b3261e; --run: #2552b8; --idle: #7d8797;
+  --ok-bg: #dff3e9; --warn-bg: #fbefd9; --crit-bg: #fbe4e1; --run-bg: #e0e8f9; --idle-bg: #eceff3;
+  /* une couleur par machine ou par serveur */
+  --m1: #127a86; --m2: #7a4fc2; --m3: #b0531c; --m4: #4a7a1f;
+  /* terminal et journaux : toujours sombres */
+  --term-bg: #0f1520; --term-fg: #d6e2f0; --term-dim: #7f8ea3; --term-ok: #6fd3a0;
+  /* ombres */
+  --shadow-1: 0 1px 2px rgba(21, 32, 49, .06), 0 1px 1px rgba(21, 32, 49, .04);
+  --shadow-2: 0 10px 30px rgba(21, 32, 49, .12), 0 2px 6px rgba(21, 32, 49, .06);
+  /* typographie */
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
+  --f-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
+  /* formes */
+  --r-1: 6px; --r-2: 10px; --r-3: 14px;
+  /* mouvement */
+  --dur-micro: 120ms;   /* appui, survol */
+  --dur-state: 200ms;   /* pastilles, interrupteurs, couleurs */
+  --dur-screen: 320ms;  /* changement d'écran, panneau, indicateur */
+  --dur-long: 600ms;    /* barres de progression, dessins */
+  --ease-out: cubic-bezier(.2, .7, .3, 1);
+  --ease-in-out: cubic-bezier(.6, 0, .3, 1);
+  --ease-spring: cubic-bezier(.34, 1.56, .64, 1);
+  --stagger: 45ms;      /* décalage entre éléments d'une liste qui entre */
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0e131b; --panel: #151c27; --panel-2: #1c2533; --line: #2b3647; --fg: #e3e9f2; --muted: #93a0b3;
+  --accent: #7ea2f0; --accent-fg: #0e131b; --accent-soft: #1f2c47;
+  --ok: #5fc79f; --warn: #e5a74a; --crit: #f08a82; --run: #7ea2f0; --idle: #7b8596;
+  --ok-bg: #15302a; --warn-bg: #3a2c14; --crit-bg: #3d1b1a; --run-bg: #1f2c47; --idle-bg: #232a35;
+  --m1: #3fb8c4; --m2: #b99af0; --m3: #ec9a62; --m4: #8cc152;
+  --term-bg: #0a0e15;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 14px 40px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
+  color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #0e131b; --panel: #151c27; --panel-2: #1c2533; --line: #2b3647; --fg: #e3e9f2; --muted: #93a0b3;
+  --accent: #7ea2f0; --accent-fg: #0e131b; --accent-soft: #1f2c47;
+  --ok: #5fc79f; --warn: #e5a74a; --crit: #f08a82; --run: #7ea2f0; --idle: #7b8596;
+  --ok-bg: #15302a; --warn-bg: #3a2c14; --crit-bg: #3d1b1a; --run-bg: #1f2c47; --idle-bg: #232a35;
+  --m1: #3fb8c4; --m2: #b99af0; --m3: #ec9a62; --m4: #8cc152;
+  --term-bg: #0a0e15;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 14px 40px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
+  color-scheme: dark }
+:root[data-theme="light"] { color-scheme: light }

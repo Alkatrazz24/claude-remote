@@ -1,0 +1,74 @@
+/* Mouvement et finitions, chargés après styles.css.
+   Règles : une animation explique un changement (entrée, état, retour d'action), jamais de décor en boucle,
+   sauf pour signaler un travail en cours. Tout passe par les durées et courbes de tokens.css. */
+
+/* typographie des titres */
+.brand, .head h1, .side h2, .detail h3, .form h3, .login h1, .login h2 { font-family: var(--f-display) }
+.head h1 { font-size: 1.35rem; letter-spacing: -.01em }
+.brand { font-weight: 700; font-size: 1.05rem }
+
+/* boutons */
+.btn { transition: transform var(--dur-micro) var(--ease-out), border-color var(--dur-state), background var(--dur-state), box-shadow var(--dur-state) }
+.btn:active:not([disabled]) { transform: scale(.97) }
+.btn.primary, a.btn.primary { color: var(--accent-fg) }
+.btn.primary:hover:not([disabled]) { box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 35%, transparent) }
+.brand i { color: var(--accent-fg) }
+
+/* navigation */
+.nav button, .nav a, .mini a, .mini button, .newsess { transition: background var(--dur-state), color var(--dur-state), border-color var(--dur-state) }
+
+/* champs */
+.field input, .field select, .field textarea, .addm input, .addm select, .keyform input, .composer textarea, .login input {
+  transition: border-color var(--dur-state), box-shadow var(--dur-state) }
+.field input:focus, .field select:focus, .field textarea:focus, .addm input:focus, .addm select:focus,
+.keyform input:focus, .composer textarea:focus, .login input:focus {
+  outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft) }
+
+/* cartes et choix */
+.serveur, .choice { transition: transform var(--dur-state) var(--ease-out), box-shadow var(--dur-state), border-color var(--dur-state) }
+.serveur:hover { transform: translateY(-2px); box-shadow: var(--shadow-2) }
+.choice:active:not([disabled]) { transform: scale(.98) }
+.pill { transition: background var(--dur-state), color var(--dur-state) }
+tbody tr { transition: background var(--dur-state) }
+tbody tr:hover { background: var(--panel-2) }
+
+/* toast */
+.toast { box-shadow: var(--shadow-2); border-radius: var(--r-2) }
+
+/* thème */
+.theme-toggle { display: inline-flex; gap: 6px; align-items: center; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; font-size: .78rem; color: var(--muted); margin-top: 8px;
+  transition: border-color var(--dur-state), color var(--dur-state) }
+.theme-toggle:hover { border-color: var(--muted); color: var(--fg) }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* entrée d'un écran : les blocs montent l'un après l'autre */
+  .screen > * { animation: cr-up var(--dur-screen) var(--ease-out) both }
+  .screen > *:nth-child(2) { animation-delay: calc(var(--stagger) * 1) }
+  .screen > *:nth-child(3) { animation-delay: calc(var(--stagger) * 2) }
+  .screen > *:nth-child(4) { animation-delay: calc(var(--stagger) * 3) }
+  .serveurs > li { animation: cr-up var(--dur-screen) var(--ease-out) both }
+  .serveurs > li:nth-child(2) { animation-delay: calc(var(--stagger) * 1) }
+  .serveurs > li:nth-child(3) { animation-delay: calc(var(--stagger) * 2) }
+  .serveurs > li:nth-child(n+4) { animation-delay: calc(var(--stagger) * 3) }
+  /* travail en cours */
+  .s-run::before { animation: cr-blink 1.4s ease-in-out infinite }
+  /* garde-fou : la carte arrive et attire l'œil tant qu'elle attend */
+  .confirm:not(.done) { animation: cr-guard-in .5s var(--ease-spring) both, cr-glow 2.2s ease-in-out .5s infinite }
+  .confirm.done { animation: cr-ok-ring .8s var(--ease-out) }
+  /* toast */
+  .toast { animation: cr-toast-in .34s var(--ease-spring) both }
+  /* ajout de machine, clé, note */
+  .addm, .keyform { animation: cr-up var(--dur-state) var(--ease-out) both }
+}
+
+@keyframes cr-up { from { opacity: 0; transform: translateY(8px) } }
+@keyframes cr-blink { 50% { opacity: .3 } }
+@keyframes cr-guard-in { from { opacity: 0; transform: translateY(12px) scale(.96) } }
+@keyframes cr-glow { 50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--warn) 22%, transparent) } }
+@keyframes cr-ok-ring { from { box-shadow: 0 0 0 0 var(--ok) } to { box-shadow: 0 0 0 10px transparent } }
+@keyframes cr-toast-in { from { opacity: 0; transform: translate(-50%, 14px) scale(.96) } }
+
+/* moins d'animations demandé par le système : tout devient instantané */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; animation-delay: 0ms !important; transition-duration: 1ms !important }
+}

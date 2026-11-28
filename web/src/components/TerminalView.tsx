@@ -29,11 +29,13 @@ export function TerminalView({ machine, machineId, command }: Props) {
 
   useEffect(() => {
     if (!box.current) return;
+    const css = getComputedStyle(document.body);
     const term = new Terminal({
       cursorBlink: true,
-      fontFamily: getComputedStyle(document.body).getPropertyValue("--f-mono") || "monospace",
+      fontFamily: css.getPropertyValue("--f-mono") || "monospace",
       fontSize: 13,
-      theme: { background: "#11151c", foreground: "#e5e9f0" }, // sombre dans les deux thèmes, comme un terminal
+      // sombre dans les deux thèmes, comme un terminal ; couleurs tirées de theme/tokens.css
+      theme: { background: css.getPropertyValue("--term-bg").trim() || "#0f1520", foreground: css.getPropertyValue("--term-fg").trim() || "#d6e2f0" },
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
