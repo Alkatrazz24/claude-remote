@@ -242,5 +242,22 @@ a.btn.primary { color: var(--panel) }
 .bulk button[type=submit] { justify-self: auto }
 .mcell { white-space: nowrap }
 .mcell .mnote { white-space: normal }
-.log { margin: 0; max-height: 220px; overflow: auto; background: #11151c; color: #e5e9f0; border-radius: 6px; padding: 8px 10px; font-family: var(--f-mono); font-size: .76rem; white-space: pre-wrap; word-break: break-word }
+.log { margin: 0; max-height: 220px; overflow: auto; background: var(--term-bg); color: var(--term-fg); border-radius: 6px; padding: 8px 10px; font-family: var(--f-mono); font-size: .76rem; white-space: pre-wrap; word-break: break-word }
 
+
+/* environnement d'un serveur */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+.tabs a { padding: 8px 12px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent; margin-bottom: -1px; transition: color var(--dur-micro), border-color var(--dur-state) var(--ease-out) }
+.tabs a:hover { color: var(--fg) }
+.tabs a[aria-current] { color: var(--fg); border-bottom-color: var(--accent); font-weight: 500 }
+.bloc { border: 1px solid var(--line); border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px; min-width: 0 }
+.bloc h2 { margin: 0; font-size: 1rem; font-weight: 600 }
+.bloc summary { cursor: pointer }
+.bloc textarea, .fichier textarea { width: 100%; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font: inherit; background: var(--panel); color: var(--fg) }
+.fichier textarea { font-family: var(--f-mono); font-size: .8rem; margin: 8px 0 }
+.fichier { border-top: 1px solid var(--line); padding-top: 8px }
+.checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .88rem }
+.checks li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.ok-line { margin: 0; color: var(--ok) }
+.btn.danger { border-color: var(--crit); color: var(--crit) }
+.envs a small { margin-left: auto; color: var(--muted); font-size: .74rem }

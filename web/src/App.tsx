@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useState, type ReactNo
 import { api, getToken, setToken } from "./api";
 import { ToastProvider } from "./components/bits";
 import { Login } from "./components/Login";
+import { EnvView, type EnvTab } from "./components/EnvView";
 import { MachinesView } from "./components/MachinesView";
 import { NewSession, openPrincipal } from "./components/NewSession";
 import { SessionView } from "./components/SessionView";
@@ -63,7 +64,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|machines|session\/[\w-]+|terminal\/[\w-]+(\/installer(-conteneur)?)?)$/.test(screen)) {
+  if (!/^(nouvelle|arbre|machines|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/installer(-conteneur)?)?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -85,7 +86,15 @@ export function App() {
       />
     );
   else if (sessionId) body = <p className="empty">Session introuvable.</p>;
-  else if (screen === "arbre")
+  else if (screen.startsWith("env/")) {
+    const [id = "", tab = "services"] = screen.slice(4).split("/");
+    const serveur = state.machines.find((m) => m.id === id);
+    body = serveur ? (
+      <EnvView serveur={serveur} machines={state.machines} sessions={sessions} tab={tab as EnvTab} onCreated={onCreated} />
+    ) : (
+      <p className="empty">Serveur introuvable.</p>
+    );
+  } else if (screen === "arbre")
     body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} reducedMotion={reducedMotion} />;
   else if (screen.startsWith("terminal/")) {
     const [id = "", then] = screen.slice(9).split("/");
