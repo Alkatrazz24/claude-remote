@@ -34,6 +34,7 @@ from .models import (
     PluginDispo,
     PluginInstalle,
 )
+from .store import Store
 
 MAISON = "~"  # le dossier d'un élément installé dans le ~/.claude du compte
 
@@ -63,6 +64,39 @@ def element(genre: str, nom: str, contenu: str, source: str) -> CatalogueElement
         description=e.get("description", ""),
         version=e.get("version"),
     )
+
+
+SELECTION = Path(__file__).parent / "selection"
+SOURCE_SELECTION = "claude-remote"
+
+
+def semer_selection(store: Store) -> list[str]:
+    """Met dans le catalogue les skills choisies par claude-remote (`selection/skills/*/SKILL.md`).
+
+    Une skill déjà semée n'est remise que si le dépôt en a une version plus récente, et seulement si la
+    personne ne l'a ni retirée ni modifiée depuis. Renvoie les noms ajoutés ou mis à jour."""
+    semees = store.selection_semee()
+    faits = []
+    for fichier in sorted(SELECTION.glob("skills/*/SKILL.md")):
+        e = element("skills", fichier.parent.name, fichier.read_text(encoding="utf-8"), SOURCE_SELECTION)
+        version = e.version or "0"
+        avant = semees.get(("skills", e.nom))
+        actuel = store.get_catalogue("skills", e.nom)
+        if avant is not None and (
+            _version(version) <= _version(avant) or actuel is None or actuel.source != SOURCE_SELECTION
+        ):
+            continue  # déjà là, retirée ou remplacée par la personne
+        if avant is None and actuel is not None:
+            store.marquer_semee("skills", e.nom, version)  # la personne a déjà la sienne : on n'y touche pas
+            continue
+        store.put_catalogue(e)
+        store.marquer_semee("skills", e.nom, version)
+        faits.append(e.nom)
+    return faits
+
+
+def _version(v: str) -> tuple[int, ...]:
+    return tuple(int(x) for x in re.findall(r"\d+", v)[:4])
 
 
 def verifier_dossier(dossier: str | None) -> str | None:

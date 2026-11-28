@@ -92,6 +92,13 @@ CREATE TABLE IF NOT EXISTS installations (
     dossier TEXT NOT NULL,
     PRIMARY KEY (machine_id, dossier)
 );
+-- Sélection de claude-remote déjà semée dans le catalogue (version) : retirée par la personne, elle ne revient pas.
+CREATE TABLE IF NOT EXISTS selection (
+    genre TEXT NOT NULL,
+    nom TEXT NOT NULL,
+    version TEXT NOT NULL,
+    PRIMARY KEY (genre, nom)
+);
 -- Clés publiques SSH gardées par l'app pour les installer sur les machines (jamais de clé privée).
 CREATE TABLE IF NOT EXISTS cles_ssh (
     nom TEXT PRIMARY KEY,
@@ -199,6 +206,14 @@ class Store:
                 (e.genre, e.nom, e.description, e.version, e.source, e.contenu, e.maj),
             )
         return e
+
+    def selection_semee(self) -> dict[tuple[str, str], str]:
+        rows = self._db.execute("SELECT * FROM selection").fetchall()
+        return {(r["genre"], r["nom"]): r["version"] for r in rows}
+
+    def marquer_semee(self, genre: str, nom: str, version: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("INSERT OR REPLACE INTO selection VALUES (?, ?, ?)", (genre, nom, version))
 
     def delete_catalogue(self, genre: str, nom: str) -> bool:
         with self._lock, self._db:

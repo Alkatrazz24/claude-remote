@@ -124,6 +124,7 @@ function Banque({ cat, machines, installes, onChanged }: { cat: Catalogue; machi
             <span className="kind">{SINGULIER[i.genre]}</span>
             {i.version && <span className="note mono">v{i.version}</span>}
             {sur > 0 && <span className="badge">installé · {sur} machine{sur > 1 ? "s" : ""}</span>}
+            {i.source === SOURCE_SELECTION && <span className="badge sel">sélection</span>}
           </div>
           <p className="cdesc" title={i.description}>
             {i.description || <span className="note">Sans description.</span>}
@@ -451,6 +452,52 @@ function useInventaires(machines: Machine[], actif: boolean): Inventaires {
   return { lus, lignes: l, enLecture: actif ? machines.filter((m) => !lus[m.id]).length : 0, relire: () => setTour((t) => t + 1) };
 }
 
+export const SOURCE_SELECTION = "claude-remote";
+
+/** La sélection de skills fournie avec claude-remote : l'installer d'un clic là où elle manque. */
+function Selection({ cat, machines, inv }: { cat: Catalogue; machines: Machine[]; inv: Inventaires }) {
+  const toast = useToast();
+  const [enCours, setEnCours] = useState(false);
+  const selection = cat.elements.filter((e) => e.source === SOURCE_SELECTION);
+  const lues = machines.filter((m) => inv.lus[m.id]?.ok);
+  const manque = selection
+    .map((e) => ({ e, ids: lues.filter((m) => !inv.lignes.find((l) => l.genre === e.genre && l.nom === e.nom)?.sur[m.id]).map((m) => m.id) }))
+    .filter((x) => x.ids.length > 0);
+  if (manque.length === 0) return null;
+
+  async function installer() {
+    setEnCours(true);
+    let echecs = 0;
+    for (const { e, ids } of manque) {
+      try {
+        echecs += (await api.installer(e.genre, e.nom, ids, null)).filter((r) => !r.ok).length;
+      } catch {
+        echecs += ids.length;
+      }
+    }
+    setEnCours(false);
+    toast(echecs ? `Sélection installée, ${echecs} échec${echecs > 1 ? "s" : ""} : voir Relire` : "Sélection claude-remote installée");
+    inv.relire();
+  }
+
+  return (
+    <section className="bloc selection" aria-label="Sélection claude-remote">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div>
+          <b>Sélection claude-remote</b>
+          <p className="note">
+            Des skills d'administration prêtes à servir dans les sessions : {selection.map((e) => e.nom).join(", ")}. {manque.length} manque
+            {manque.length > 1 ? "nt" : ""} sur au moins une machine.
+          </p>
+        </div>
+        <button className="btn primary" type="button" disabled={enCours} onClick={() => void installer()}>
+          {enCours ? "Installation…" : "Installer là où elle manque"}
+        </button>
+      </div>
+    </section>
+  );
+}
+
 const ORDRE: [GenreCatalogue, string][] = [
   ["plugins", "Plugins"],
   ["skills", "Skills"],
@@ -499,6 +546,7 @@ function OuInstalle({ cat, machines, inv }: { cat: Catalogue; machines: Machine[
         </p>
       ))}
       {maj && <Installer item={maj} machines={machines} onClose={() => setMaj(null)} />}
+      {!enLecture && <Selection cat={cat} machines={machines} inv={inv} />}
       {ORDRE.filter(([g]) => filtre === "tout" || filtre === g).map(([g, titre]) => {
         const liste = inv.lignes.filter((l) => l.genre === g);
         if (liste.length === 0) return null;
