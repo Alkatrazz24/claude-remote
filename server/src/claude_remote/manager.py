@@ -395,6 +395,28 @@ class SessionManager:
         elif s.status is not SessionStatus.DONE:
             self._inbox.setdefault(session_id, []).append((text, meta))
 
+    def delete(self, session_id: str) -> list[str]:
+        """Supprime une session et toutes celles qui en descendent (sous-sessions, forks).
+        Refusé tant que l'une d'elles travaille ou attend un accord : son tour écrirait dans le vide."""
+        self.get(session_id)
+        sessions = self.store.list_sessions()
+        ids, i = [session_id], 0
+        while i < len(ids):
+            ids += [s.id for s in sessions if s.parent_id == ids[i]]
+            i += 1
+        occupees = [
+            s for s in sessions if s.id in ids and s.status in (SessionStatus.RUNNING, SessionStatus.WAITING_APPROVAL)
+        ]
+        if occupees:
+            raise SessionError(
+                409, f"« {occupees[0].title} » est en cours : attends la fin de son tour avant de supprimer"
+            )
+        self.store.delete_sessions(ids)
+        for sid in ids:
+            self._inbox.pop(sid, None)
+        self.bus.publish({"type": "sessions_deleted", "ids": ids})
+        return ids
+
     async def drain(self) -> None:
         """Attend la fin de tous les tours en cours (tests, arrêt propre)."""
         while self._tasks:

@@ -62,6 +62,14 @@ export function App() {
     [dispatch],
   );
 
+  const onDeleted = useCallback(
+    (ids: string[]) => {
+      dispatch({ type: "deleted", ids });
+      if (ids.some((id) => location.hash === `#/session/${id}`)) location.hash = "#/arbre";
+    },
+    [dispatch],
+  );
+
   if (auth === "checking") return null;
   if (auth !== "ok") return <Login failed={auth === "failed"} onDone={() => setAuth("ok")} />;
 
@@ -86,6 +94,7 @@ export function App() {
         parentEvents={session.kind === "fork" && session.parent_id ? state.events[session.parent_id] : undefined}
         loadEvents={loadEvents}
         onCreated={onCreated}
+        onDeleted={onDeleted}
       />
     );
   else if (sessionId) body = <p className="empty">Session introuvable.</p>;
@@ -102,7 +111,7 @@ export function App() {
   else if (screen === "claude-remote") body = <AppSession sessions={sessions} onCreated={onCreated} />;
   else if (screen === "cles") body = <ClesView machines={state.machines} />;
   else if (screen === "arbre")
-    body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} reducedMotion={reducedMotion} />;
+    body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} onDeleted={onDeleted} reducedMotion={reducedMotion} />;
   else if (screen.startsWith("terminal/")) {
     const [id = "", then] = screen.slice(9).split("/");
     body = (

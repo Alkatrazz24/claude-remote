@@ -5,11 +5,13 @@ import { ROW, lanePath, layoutTree, rowY } from "../tree";
 import type { Machine, Session } from "../types";
 import { Activite } from "./Activite";
 import { MachineTag, Pill, useToast } from "./bits";
+import { Nettoyer, SupprimerSession } from "./SupprimerSession";
 
 interface Props {
   sessions: Session[];
   machines: Machine[];
   onCreated: (s: Session) => void;
+  onDeleted?: (ids: string[]) => void;
   reducedMotion?: boolean;
 }
 
@@ -125,7 +127,19 @@ export function TreeGraph({
   );
 }
 
-function Detail({ s, sessions, machines, onCreated }: { s: Session; sessions: Session[]; machines: Machine[]; onCreated: (s: Session) => void }) {
+function Detail({
+  s,
+  sessions,
+  machines,
+  onCreated,
+  onDeleted,
+}: {
+  s: Session;
+  sessions: Session[];
+  machines: Machine[];
+  onCreated: (s: Session) => void;
+  onDeleted: (ids: string[]) => void;
+}) {
   const toast = useToast();
   const parent = s.parent_id ? sessions.find((x) => x.id === s.parent_id) : undefined;
   const what =
@@ -185,13 +199,14 @@ function Detail({ s, sessions, machines, onCreated }: { s: Session; sessions: Se
           <button className="btn small" type="button" onClick={() => void fork()} disabled={!s.sdk_session_id || s.status === "running"}>
             Forker
           </button>
+          <SupprimerSession key={s.id} s={s} sessions={sessions} onDeleted={onDeleted} />
         </span>
       </div>
     </div>
   );
 }
 
-export function TreeView({ sessions, machines, onCreated, reducedMotion }: Props) {
+export function TreeView({ sessions, machines, onCreated, onDeleted = () => undefined, reducedMotion }: Props) {
   const [picked, setPicked] = useState<string | null>(null);
   const selected = sessions.find((s) => s.id === picked) ?? sessions[0];
   return (
@@ -227,7 +242,8 @@ export function TreeView({ sessions, machines, onCreated, reducedMotion }: Props
                 <MachineTag key={m.id} name={m.name} color={machineColor(machines, m.id)} />
               ))}
             </div>
-            {selected && <Detail s={selected} sessions={sessions} machines={machines} onCreated={onCreated} />}
+            {selected && <Detail s={selected} sessions={sessions} machines={machines} onCreated={onCreated} onDeleted={onDeleted} />}
+            <Nettoyer sessions={sessions} onDeleted={onDeleted} />
           </>
         )}
       </div>
