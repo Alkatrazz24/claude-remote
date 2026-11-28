@@ -9,6 +9,8 @@ dependencies = [
     "uvicorn[standard]>=0.32",
     "pydantic>=2.9",
     "claude-agent-sdk>=0.2.189",
+    "httpx>=0.27",  # mode client : relaie les appels vers les serveurs
+    "websockets>=13",  # mode client : relaie le flux en direct
 ]
 
 [project.scripts]
@@ -18,7 +20,6 @@ claude-remote = "claude_remote.cli:main"
 dev = [
     "pytest>=8.3",
     "pytest-asyncio>=0.24",
-    "httpx>=0.27",
     "ruff>=0.8",
     "mypy>=1.13",
 ]

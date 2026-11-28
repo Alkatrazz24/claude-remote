@@ -1,6 +1,15 @@
 import type { Approval, Machine, Session, SessionCreate, SessionEvent } from "./types";
 
-const TOKEN_KEY = "claude-remote-token";
+/** Préfixe des appels. Servie par le mode client (`/s/<serveur>/`), l'interface parle à ce serveur-là ;
+ * servie par le serveur lui-même, elle parle à la racine. */
+export function basePath(pathname: string = location.pathname): string {
+  const m = /^\/s\/([a-z0-9][a-z0-9-]*)(\/|$)/.exec(pathname);
+  return m ? `/s/${m[1]}` : "";
+}
+
+const BASE = basePath();
+// Un mot de passe par serveur : derrière le mode client, tous les serveurs partagent la même origine.
+const TOKEN_KEY = BASE ? `claude-remote-token:${BASE.slice(3)}` : "claude-remote-token";
 
 export function getToken(): string | null {
   try {
@@ -33,7 +42,7 @@ async function call<T>(method: string, path: string, body?: unknown): Promise<T>
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  const r = await fetch(path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  const r = await fetch(BASE + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
   if (!r.ok) {
     let detail = r.statusText;
     try {
@@ -64,5 +73,5 @@ export const api = {
 export function wsUrl(): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
   const token = getToken();
-  return `${proto}//${location.host}/ws${token ? `?t=${encodeURIComponent(token)}` : ""}`;
+  return `${proto}//${location.host}${BASE}/ws${token ? `?t=${encodeURIComponent(token)}` : ""}`;
 }
