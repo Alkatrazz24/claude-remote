@@ -28,7 +28,7 @@ from typing import Any
 import asyncssh
 
 from .models import NOM_ATELIER, Atelier, AtelierItem, Conteneur, Machine, MachineCheck, Service, Services
-from .relay import ssh_destination
+from .relay import option_rebond, ssh_destination
 
 # Ajoute la clé lue sur l'entrée standard, sans doublon, avec les droits attendus par sshd.
 POSE_CLE = (
@@ -124,9 +124,7 @@ async def verifier(ssh: Sequence[str], machine: Machine, via: str | None, second
     """Se connecte avec les clés (jamais de mot de passe) et lit les versions installées."""
     if not machine.ssh_target:
         return MachineCheck(ok=False, erreur="pas de cible SSH")
-    cmd = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"]
-    if via:
-        cmd += ["-J", via]
+    cmd = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", *option_rebond(ssh, via)]
     cmd += ["--", ssh_destination(machine.ssh_target), VERSIONS]
     try:
         proc = await asyncio.create_subprocess_exec(

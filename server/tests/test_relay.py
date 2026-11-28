@@ -212,15 +212,23 @@ async def test_relay_command_over_real_pipes(store: Store) -> None:
 
 
 def test_ssh_command_with_and_without_jump_host() -> None:
-    from claude_remote.relay import ssh_command
+    from claude_remote.relay import option_rebond, ssh_command
 
     assert ssh_command("root@10.0.0.2") == [
         "ssh", "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "--", "root@10.0.0.2", "claude-remote relay"
     ]  # fmt: skip
-    cmd = ssh_command("root@10.0.0.61", "claude-remote relay", via="root@10.0.0.1", ssh=["ssh", "-i", "cle"])
-    assert cmd[:3] == ["ssh", "-i", "cle"]
-    assert cmd[cmd.index("-J") + 1] == "root@10.0.0.1"
+    cmd = ssh_command("root@10.0.0.61", via="root@10.0.0.1:2222", ssh=["ssh", "-i", "C:/a b/cle"])
+    assert cmd[:3] == ["ssh", "-i", "C:/a b/cle"]
+    assert "-J" not in cmd  # -J ne passerait pas la clé de l'app au rebond
+    # Le rebond reçoit la même commande ssh, donc la même clé, et jamais de mot de passe.
+    proxy = cmd[cmd.index("-o", cmd.index("ServerAliveInterval=30")) + 1]
+    assert proxy == 'ProxyCommand=ssh -i "C:/a b/cle" -o BatchMode=yes -W %h:%p -- ssh://root@10.0.0.1:2222'
     assert cmd[-3:] == ["--", "root@10.0.0.61", "claude-remote relay"]
+    # Un % de la commande de la personne est doublé, pour qu'OpenSSH ne le remplace pas.
+    assert option_rebond(["ssh", "-o", "ControlPath=~/%r@%h"], "y") == [
+        "-o", "ProxyCommand=ssh -o ControlPath=~/%%r@%%h -o BatchMode=yes -W %h:%p -- y"
+    ]  # fmt: skip
+    assert option_rebond(["ssh"], None) == []
 
 
 def test_ssh_destination_with_port() -> None:
