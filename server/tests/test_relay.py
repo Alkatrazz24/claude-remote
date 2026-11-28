@@ -221,3 +221,11 @@ def test_ssh_command_with_and_without_jump_host() -> None:
     assert cmd[:3] == ["ssh", "-i", "cle"]
     assert cmd[cmd.index("-J") + 1] == "root@10.0.0.1"
     assert cmd[-3:] == ["--", "root@10.0.0.61", "claude-remote relay"]
+
+
+def test_ssh_destination_with_port() -> None:
+    from claude_remote.relay import ssh_destination
+
+    assert ssh_destination("root@10.0.0.2") == "root@10.0.0.2"
+    assert ssh_destination("root@10.0.0.2:2222") == "ssh://root@10.0.0.2:2222"
+    assert ssh_destination("root@[fd00::1]:2222") == "ssh://root@[fd00::1]:2222"

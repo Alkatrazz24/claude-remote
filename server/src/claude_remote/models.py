@@ -13,6 +13,14 @@ class MachineRole(StrEnum):
     RELAY = "relay"  # relais : Claude Code piloté depuis le nœud de contact par SSH
 
 
+class MachineKind(StrEnum):
+    """Le type d'un relais. Un serveur porte la configuration de son cluster et sert de rebond vers ses
+    nœuds ; un nœud est rattaché à un serveur et se joint à travers lui."""
+
+    SERVEUR = "serveur"
+    NOEUD = "noeud"
+
+
 class SessionKind(StrEnum):
     PRINCIPAL = "principal"  # l'orchestrateur, une seule active à la fois
     SUB = "sub"  # sous-session : contexte neuf, rattachée à une session parente
@@ -58,7 +66,10 @@ class Machine(BaseModel):
     role: MachineRole
     ssh_target: str | None = None  # ex. « root@10.0.0.2 » ; vide pour le nœud de contact
     ssh_via: str | None = None  # rebond SSH (`ssh -J`), ex. « root@10.0.0.1 », pour un nœud joint par un autre
+    kind: MachineKind | None = None  # serveur ou nœud (relais) ; vide pour le nœud de contact
+    parent_id: str | None = None  # le serveur d'un nœud : le nœud se joint en rebond par lui
     claude_code_version: str | None = None
+    last_seen: str | None = None
 
 
 class Session(BaseModel):
@@ -90,6 +101,23 @@ class MachineCreate(BaseModel):
     role: MachineRole = MachineRole.RELAY
     ssh_target: str | None = Field(default=None, max_length=255, pattern=SSH_DEST)
     ssh_via: str | None = Field(default=None, max_length=255, pattern=SSH_DEST)
+    kind: MachineKind | None = None
+    parent_id: str | None = Field(default=None, max_length=63)
+
+
+class MachineCheck(BaseModel):
+    """Résultat du test de connexion d'une machine."""
+
+    ok: bool
+    claude_remote: str | None = None
+    claude_code: str | None = None
+    erreur: str | None = None
+
+
+class KeyInstall(BaseModel):
+    """Poser la clé SSH de l'app sur une machine : le mot de passe ne sert qu'une fois et n'est jamais gardé."""
+
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class SessionCreate(BaseModel):

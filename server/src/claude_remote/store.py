@@ -19,6 +19,7 @@ from .models import (
     Event,
     EventType,
     Machine,
+    MachineKind,
     MachineRole,
     Session,
     SessionKind,
@@ -32,6 +33,8 @@ CREATE TABLE IF NOT EXISTS machines (
     role TEXT NOT NULL,
     ssh_target TEXT,
     ssh_via TEXT,
+    kind TEXT,
+    parent_id TEXT,
     claude_code_version TEXT,
     last_seen TEXT
 );
@@ -91,8 +94,9 @@ class Store:
             if col.split()[0] not in cols:
                 self._db.execute(f"ALTER TABLE approvals ADD COLUMN {col}")
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(machines)")}
-        if "ssh_via" not in cols:  # base créée avant les rebonds SSH
-            self._db.execute("ALTER TABLE machines ADD COLUMN ssh_via TEXT")
+        for col in ("ssh_via", "kind", "parent_id"):  # base créée avant les rebonds et les types de machines
+            if col not in cols:
+                self._db.execute(f"ALTER TABLE machines ADD COLUMN {col} TEXT")
         self._lock = threading.Lock()
 
     def close(self) -> None:
@@ -102,9 +106,18 @@ class Store:
     def add_machine(self, m: Machine) -> Machine:
         with self._lock, self._db:
             self._db.execute(
-                "INSERT INTO machines (id, name, role, ssh_target, ssh_via, claude_code_version) "
-                "VALUES (?, ?, ?, ?, ?, ?)",
-                (m.id, m.name, m.role.value, m.ssh_target, m.ssh_via, m.claude_code_version),
+                "INSERT INTO machines (id, name, role, ssh_target, ssh_via, kind, parent_id, claude_code_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    m.id,
+                    m.name,
+                    m.role.value,
+                    m.ssh_target,
+                    m.ssh_via,
+                    m.kind.value if m.kind else None,
+                    m.parent_id,
+                    m.claude_code_version,
+                ),
             )
         return m
 
@@ -113,6 +126,19 @@ class Store:
             self._db.execute(
                 "UPDATE machines SET ssh_target = ?, ssh_via = ? WHERE id = ?", (ssh_target, ssh_via, machine_id)
             )
+
+    def set_machine_seen(self, machine_id: str, claude_code_version: str | None) -> None:
+        """Après un test de connexion réussi : version de Claude Code et date de dernière vue."""
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE machines SET claude_code_version = ?, last_seen = ? WHERE id = ?",
+                (claude_code_version, now(), machine_id),
+            )
+
+    def delete_machine(self, machine_id: str) -> None:
+        """Retire une machine. Refusé (sqlite3.IntegrityError) si des sessions s'y rattachent."""
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
 
     def get_machine(self, machine_id: str) -> Machine | None:
         row = self._db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
@@ -262,7 +288,10 @@ def _machine(r: sqlite3.Row) -> Machine:
         role=MachineRole(r["role"]),
         ssh_target=r["ssh_target"],
         ssh_via=r["ssh_via"],
+        kind=MachineKind(r["kind"]) if r["kind"] else None,
+        parent_id=r["parent_id"],
         claude_code_version=r["claude_code_version"],
+        last_seen=r["last_seen"],
     )
 
 

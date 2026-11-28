@@ -9,6 +9,8 @@ import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+from . import __version__
+from .acces import Acces, cle_app, rebond, ssh_app
 from .manager import SessionManager
 from .models import (
     ApprovalDecision,
@@ -46,7 +48,10 @@ class NoSSH:
 
 
 def _runner_for(
-    fake: bool, relay_command: str = "claude-remote relay", ssh: Sequence[str] = ("ssh",)
+    fake: bool,
+    relay_command: str = "claude-remote relay",
+    ssh: Sequence[str] = ("ssh",),
+    lookup: Callable[[str], Machine | None] = lambda _id: None,
 ) -> Callable[[Machine], Runner]:
     """Nœud de contact : l'exécuteur local. Relais : un canal SSH par machine, ouvert au premier tour.
     En démo, tout tourne sur le faux Claude local."""
@@ -58,9 +63,10 @@ def _runner_for(
             return local
         if not machine.ssh_target:
             return NoSSH()
-        key = (machine.id, machine.ssh_target, machine.ssh_via)
+        via = rebond(machine, lookup)  # le sien, sinon la cible de son serveur
+        key = (machine.id, machine.ssh_target, via)
         if key not in relays:
-            connect = ssh_connect(machine.ssh_target, relay_command, machine.ssh_via, ssh)
+            connect = ssh_connect(machine.ssh_target, relay_command, via, ssh)
             relays[key] = RelayRunner(connect, machine.id)
         return relays[key]
 
@@ -110,6 +116,7 @@ def _refuse_api_key() -> bool:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="claude-remote")
+    parser.add_argument("--version", action="version", version=f"claude-remote {__version__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     serve = sub.add_parser("serve", help="lancer le serveur sur le nœud de contact")
@@ -197,11 +204,15 @@ def _serve(args: argparse.Namespace) -> int:
         store.add_machine(Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@worker-1"))
     from .client import commande_ssh
 
-    manager = SessionManager(store, _runner_for(args.fake, args.relay_command, commande_ssh(args.ssh)))
+    # La clé SSH de l'app vit à côté de la base ; « Poser la clé » la dépose sur chaque machine.
+    cle = cle_app(Path(args.db).resolve().parent)
+    ssh = ssh_app(commande_ssh(args.ssh), cle)
+    manager = SessionManager(store, _runner_for(args.fake, args.relay_command, ssh, store.get_machine))
     manager.recover()
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")
-    uvicorn.run(create_app(manager, token=token, web_dir=args.web), host=args.host, port=args.port)
+    app = create_app(manager, token=token, web_dir=args.web, acces=Acces(ssh=ssh, cle=cle))
+    uvicorn.run(app, host=args.host, port=args.port)
     return 0
 
 

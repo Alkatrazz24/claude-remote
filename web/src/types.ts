@@ -1,6 +1,7 @@
 // Miroir des modèles du serveur (claude_remote/models.py).
 
 export type MachineRole = "contact" | "relay";
+export type MachineKind = "serveur" | "noeud";
 export type SessionKind = "principal" | "sub" | "fork" | "independent";
 export type SessionStatus = "running" | "waiting_approval" | "waiting_input" | "paused" | "done" | "error";
 export type EventType =
@@ -23,7 +24,25 @@ export interface Machine {
   role: MachineRole;
   ssh_target: string | null;
   ssh_via?: string | null; // rebond SSH : le nœud est joint en passant par cette machine
+  kind?: MachineKind | null; // serveur ou nœud ; vide pour le nœud de contact
+  parent_id?: string | null; // le serveur d'un nœud
   claude_code_version: string | null;
+  last_seen?: string | null;
+}
+
+export interface MachineCreate {
+  id: string;
+  name: string;
+  kind: MachineKind;
+  ssh_target: string;
+  parent_id?: string | null;
+}
+
+export interface MachineCheck {
+  ok: boolean;
+  claude_remote: string | null;
+  claude_code: string | null;
+  erreur: string | null;
 }
 
 export interface Session {

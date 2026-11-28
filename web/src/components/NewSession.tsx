@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api";
-import { MODE, ROLE, machineColor } from "../labels";
+import { MODE, machineColor, machineType } from "../labels";
 import { ACTIVE, type Machine, type PermissionMode, type Session, type SessionKind } from "../types";
 
 interface Props {
@@ -142,7 +142,7 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
                     {m.name}
                   </b>
                   <small>
-                    {ROLE[m.role]} · {active(m.id)} session{active(m.id) > 1 ? "s" : ""} active{active(m.id) > 1 ? "s" : ""}
+                    {machineType(m)} · {active(m.id)} session{active(m.id) > 1 ? "s" : ""} active{active(m.id) > 1 ? "s" : ""}
                   </small>
                 </button>
               ))}

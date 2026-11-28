@@ -83,7 +83,14 @@ export function App() {
   else if (sessionId) body = <p className="empty">Session introuvable.</p>;
   else if (screen === "arbre")
     body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} reducedMotion={reducedMotion} />;
-  else if (screen === "machines") body = <MachinesView machines={state.machines} sessions={sessions} />;
+  else if (screen === "machines")
+    body = (
+      <MachinesView
+        machines={state.machines}
+        sessions={sessions}
+        onChanged={(machines) => dispatch({ type: "machines", machines })}
+      />
+    );
   else body = <NewSession machines={state.machines} sessions={sessions} onCreated={onCreated} reducedMotion={reducedMotion} />;
 
   return (

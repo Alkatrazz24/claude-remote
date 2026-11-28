@@ -185,7 +185,14 @@ def ssh_command(
     args = [*ssh, "-T", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30"]
     if via:
         args += ["-J", via]
-    return [*args, "--", target, command]
+    return [*args, "--", ssh_destination(target), command]
+
+
+def ssh_destination(target: str) -> str:
+    """`utilisateur@hôte:port` n'est pas compris par `ssh` : il devient `ssh://utilisateur@hôte:port`."""
+    hote = target.rpartition("@")[2]
+    a_un_port = hote.count(":") == 1 or (hote.startswith("[") and "]:" in hote)
+    return f"ssh://{target}" if a_un_port else target
 
 
 def ssh_connect(
