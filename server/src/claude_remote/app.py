@@ -58,6 +58,9 @@ from .models import (
     SessionNode,
 )
 
+# Au-delà, une installation lancée depuis l'interface est arrêtée (secondes).
+DUREE_INSTALLATION = 30 * 60.0
+
 # Les éléments de l'atelier qui portent un nom (la documentation, elle, est unique).
 GENRE = r"^(agents|skills)$"
 
@@ -341,17 +344,23 @@ def create_app(
         try:
             commande = commande_installation(conteneur, dossier or None)
             async with executer(m, rebond(m, store.get_machine), acces.cle, commande, acces.known_hosts) as proc:
-                with contextlib.suppress(WebSocketDisconnect, OSError, asyncssh.Error):
-                    while data := await proc.stdout.read(4096):
-                        await ws.send_text(data)
-                    await proc.wait()
-                statut = proc.exit_status
+                statut: int | None = None
+                with contextlib.suppress(WebSocketDisconnect, OSError, asyncssh.Error, TimeoutError):
+                    # Une installation bloquée (réseau coupé pendant un téléchargement) ne garde pas le canal ouvert
+                    # pour toujours : au-delà, elle est arrêtée et dite en échec.
+                    async with asyncio.timeout(DUREE_INSTALLATION):
+                        while data := await proc.stdout.read(4096):
+                            await ws.send_text(data)
+                        await proc.wait()
+                        statut = proc.exit_status
         except AccesError as exc:
             await ws.close(code=4502, reason=str(exc).encode()[:120].decode(errors="ignore"))
             return
         with contextlib.suppress(RuntimeError):
             if statut == 0:
                 await ws.close(code=1000, reason="installé")
+            elif statut is None:
+                await ws.close(code=4500, reason="l'installation n'a pas abouti (arrêtée ou trop longue)")
             else:
                 await ws.close(code=4500, reason=f"l'installation a échoué (code {statut})")
 
