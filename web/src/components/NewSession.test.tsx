@@ -85,3 +85,32 @@ test("une erreur du serveur s'affiche et rend le bouton", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("déjà ouverte");
   expect(screen.getByRole("button", { name: "Démarrer la session" })).toBeInTheDocument();
 });
+
+test("un nœud se mène depuis son serveur, sauf si on choisit le nœud lui-même", async () => {
+  const user = userEvent.setup();
+  const serveur = { ...machines[1]!, id: "cluster-a", name: "cluster-a", kind: "serveur" as const };
+  const noeud = { ...machines[1]!, id: "gpu-1", name: "gpu-1", kind: "noeud" as const, parent_id: "cluster-a" };
+  const create = vi.spyOn(api, "create").mockResolvedValue(session({ id: "n", machine_id: "gpu-1" }));
+  render(<NewSession machines={[machines[0]!, serveur, noeud]} sessions={[]} onCreated={vi.fn()} reducedMotion />);
+  await user.click(screen.getByRole("button", { name: /gpu-1/ }));
+  expect(screen.getByRole("radio", { name: /Sur cluster-a, qui agit sur gpu-1 par SSH/ })).toBeChecked();
+  await user.type(screen.getByLabelText("Premier message"), "Vérifie le GPU");
+  await user.click(screen.getByRole("button", { name: "Démarrer la session" }));
+  expect(await screen.findByText("Connexion à cluster-a, qui mènera gpu-1 par SSH")).toBeInTheDocument();
+  await vi.waitFor(() => expect(create).toHaveBeenCalled());
+  expect(create.mock.calls[0]![0]).not.toHaveProperty("on_node");
+});
+
+test("sur le nœud lui-même, la demande le précise", async () => {
+  const user = userEvent.setup();
+  const serveur = { ...machines[1]!, id: "cluster-a", name: "cluster-a", kind: "serveur" as const };
+  const noeud = { ...machines[1]!, id: "gpu-1", name: "gpu-1", kind: "noeud" as const, parent_id: "cluster-a" };
+  const create = vi.spyOn(api, "create").mockResolvedValue(session({ id: "n", machine_id: "gpu-1" }));
+  render(<NewSession machines={[machines[0]!, serveur, noeud]} sessions={[]} onCreated={vi.fn()} reducedMotion />);
+  await user.click(screen.getByRole("button", { name: /gpu-1/ }));
+  await user.click(screen.getByRole("radio", { name: /Sur gpu-1 lui-même/ }));
+  await user.type(screen.getByLabelText("Premier message"), "Sur place");
+  await user.click(screen.getByRole("button", { name: "Démarrer la session" }));
+  await vi.waitFor(() => expect(create).toHaveBeenCalled());
+  expect(create.mock.calls[0]![0]).toMatchObject({ machine_id: "gpu-1", on_node: true });
+});

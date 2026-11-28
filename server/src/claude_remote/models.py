@@ -83,6 +83,8 @@ class Session(BaseModel):
     status: SessionStatus
     fork_point: int | None = None  # nombre d'événements du parent au moment du fork
     sdk_session_id: str | None = None
+    # Machine où tourne Claude, si ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH.
+    runs_on: str | None = None
     created_at: str
     updated_at: str | None = None  # dernière activité (événement ou changement d'état)
 
@@ -128,6 +130,8 @@ class SessionCreate(BaseModel):
     parent_id: str | None = None
     cwd: str = Field(default="/root", max_length=1024)
     permission_mode: str = Field(default="default", pattern=r"^(default|plan|acceptEdits)$")
+    # Pour un nœud : Claude tourne par défaut sur son serveur, qui agit par SSH ; True = sur le nœud lui-même.
+    on_node: bool = False
 
 
 class MessageCreate(BaseModel):

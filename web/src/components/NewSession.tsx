@@ -60,12 +60,16 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
   const [cwd, setCwd] = useState("/root");
   const [mode, setMode] = useState<PermissionMode>("default");
   const [prompt, setPrompt] = useState("");
+  const [onNode, setOnNode] = useState(false);
   const [steps, setSteps] = useState<{ label: string; state: "" | "cur" | "ok" }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const isFork = kind === "fork";
   const effectiveMachine = isFork && principal ? principal.machine_id : machineId;
   const machine = machines.find((m) => m.id === effectiveMachine);
+  // Un nœud se mène par défaut depuis son serveur, qui agit par SSH (le fork, lui, suit sa session d'origine).
+  const serveur = !isFork && machine?.kind === "noeud" ? machines.find((m) => m.id === machine.parent_id) : undefined;
+  const viaServeur = serveur !== undefined && !onNode;
   const active = (id: string) => sessions.filter((s) => s.machine_id === id && ACTIVE.has(s.status)).length;
 
   async function start() {
@@ -75,7 +79,11 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
     }
     setError(null);
     const labels = [
-      machine?.role === "relay" ? `Connexion à ${machine.name} depuis le nœud de contact` : `Ouverture d'une session sur ${machine?.name}`,
+      viaServeur
+        ? `Connexion à ${serveur.name}, qui mènera ${machine?.name} par SSH`
+        : machine?.role === "relay"
+          ? `Connexion à ${machine.name} depuis le nœud de contact`
+          : `Ouverture d'une session sur ${machine?.name}`,
       "Démarrage de Claude Code avec ton compte",
       kind === "independent"
         ? "Session créée hors de l'arbre"
@@ -98,6 +106,7 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
       parent_id: kind === "sub" || kind === "fork" ? principal?.id : null,
       cwd,
       permission_mode: mode,
+      ...(serveur && onNode ? { on_node: true } : {}),
     });
     try {
       // La séquence avance à son rythme pendant que le serveur crée la session.
@@ -151,6 +160,19 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
               ))}
             </div>
             {isFork && <p className="note">Un fork reste sur la machine de sa session d'origine : l'historique y est stocké.</p>}
+            {serveur && (
+              <fieldset className="seg stack">
+                <legend>Où tourne Claude ?</legend>
+                <label>
+                  <input type="radio" name="runs" checked={!onNode} onChange={() => setOnNode(false)} /> Sur {serveur.name}, qui agit
+                  sur {machine?.name} par SSH
+                </label>
+                <label>
+                  <input type="radio" name="runs" checked={onNode} onChange={() => setOnNode(true)} /> Sur {machine?.name} lui-même
+                  (claude-remote doit y être installé)
+                </label>
+              </fieldset>
+            )}
           </div>
           <div>
             <h3 id="t-kind">À quoi la rattacher ?</h3>

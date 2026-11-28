@@ -15,12 +15,14 @@ from .models import (
     EventType,
     ForkCreate,
     Machine,
+    MachineKind,
     Session,
     SessionCreate,
     SessionKind,
     SessionNode,
     SessionStatus,
 )
+from .relay import ssh_destination
 from .runner import Runner, TurnRequest
 from .store import Store, now
 
@@ -119,6 +121,11 @@ class SessionManager:
             raise SessionError(400, f"une session « {data.kind.value} » n'a pas de parent")
         if data.kind is SessionKind.PRINCIPAL and self._open_principal() is not None:
             raise SessionError(409, "une session principale est déjà ouverte")
+        runs_on = None
+        if machine.kind is MachineKind.NOEUD and machine.parent_id and not data.on_node:
+            if self.store.get_machine(machine.parent_id) is None:
+                raise SessionError(409, f"le serveur {machine.parent_id} du nœud {machine.id} est introuvable")
+            runs_on = machine.parent_id  # Claude tourne sur le serveur et agit sur le nœud par SSH
 
         session = self.store.add_session(
             Session(
@@ -130,6 +137,7 @@ class SessionManager:
                 cwd=data.cwd,
                 permission_mode=data.permission_mode,
                 status=SessionStatus.WAITING_INPUT,
+                runs_on=runs_on,
                 created_at=now(),
             )
         )
@@ -152,6 +160,7 @@ class SessionManager:
                 permission_mode=parent.permission_mode,
                 status=SessionStatus.WAITING_INPUT,
                 fork_point=self.store.count_events(parent.id),
+                runs_on=parent.runs_on,  # même endroit que le parent
                 created_at=now(),
             )
         )
@@ -321,8 +330,9 @@ class SessionManager:
         return None
 
     async def _start_turn(self, session: Session, prompt: str, meta: dict[str, Any] | None = None) -> None:
-        machine = self.store.get_machine(session.machine_id)
-        assert machine is not None
+        machine = self.store.get_machine(session.runs_on or session.machine_id)
+        if machine is None:
+            raise SessionError(409, f"machine introuvable : {session.runs_on or session.machine_id}")
         runner = self.runner_for(machine)
         resume: str | None
         if session.sdk_session_id:
@@ -335,6 +345,8 @@ class SessionManager:
 
         await self._emit(session.id, EventType.USER_MESSAGE, {"text": prompt, **(meta or {})})
         session = self._set_status(session.id, SessionStatus.RUNNING)
+        if session.runs_on and resume is None:  # premier tour : Claude apprend quelle machine il mène
+            prompt = _consigne_noeud(self.store.get_machine(session.machine_id), machine) + prompt
         req = TurnRequest(session=session, prompt=prompt, resume=resume, fork=fork, orchestrator=self)
         task = asyncio.create_task(self._run_turn(runner, req))
         self._tasks.add(task)
@@ -395,3 +407,15 @@ def _new_id() -> str:
 def _title_from(prompt: str) -> str:
     first = prompt.strip().splitlines()[0] if prompt.strip() else "Session"
     return first if len(first) <= 60 else first[:59].rstrip() + "…"
+
+
+def _consigne_noeud(noeud: Machine | None, serveur: Machine) -> str:
+    """Ce que Claude doit savoir quand il tourne sur le serveur pour agir sur un de ses nœuds."""
+    if noeud is None:
+        return ""
+    cible = ssh_destination(noeud.ssh_target or noeud.id)
+    return (
+        f"[claude-remote] Cette session vise le nœud {noeud.name}, joignable par `ssh {cible}`. "
+        f"Tu tournes sur son serveur {serveur.name} : lance chaque commande destinée au nœud par ssh, "
+        "et ne modifie pas le serveur lui-même sans qu'on te le demande.\n\n"
+    )

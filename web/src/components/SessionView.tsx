@@ -85,7 +85,9 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
         <div>
           <h1>{s.title}</h1>
           <p>
-            {KIND[s.kind]} · {machine?.name ?? s.machine_id} · <span className="mono">{s.cwd}</span>
+            {KIND[s.kind]} · {machine?.name ?? s.machine_id}
+            {s.runs_on ? ` depuis ${machines.find((m) => m.id === s.runs_on)?.name ?? s.runs_on}` : ""} ·{" "}
+            <span className="mono">{s.cwd}</span>
           </p>
         </div>
         <div className="row">
