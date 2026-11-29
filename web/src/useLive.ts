@@ -13,11 +13,34 @@ export function useLive(enabled: boolean, onUnauthorized: () => void) {
     dispatch({ type: "events", sessionId, events: await api.events(sessionId) });
   }, []);
 
+  // Supervision : absente si le serveur n'a pas d'accès SSH (503) ; l'interface reste utilisable sans.
+  const loadSupervision = useCallback(async () => {
+    const [etats, alertes, journal] = await Promise.all([
+      api.etats().catch(() => undefined),
+      api.alertes().catch(() => undefined),
+      api.journal().catch(() => undefined),
+    ]);
+    dispatch({ type: "supervision", etats, alertes, journal });
+  }, []);
+
+  // Les alertes découlent des états : relues au plus une fois par seconde quand un état change.
+  const alertesTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const refreshAlertes = useCallback(() => {
+    if (alertesTimer.current) return;
+    alertesTimer.current = setTimeout(() => {
+      alertesTimer.current = undefined;
+      api
+        .alertes()
+        .then((alertes) => dispatch({ type: "supervision", alertes }))
+        .catch(() => undefined);
+    }, 1000);
+  }, []);
+
   const reload = useCallback(async () => {
     const [machines, sessions, pending] = await Promise.all([api.machines(), api.sessions(), api.approvals(true)]);
     dispatch({ type: "loaded", machines, sessions, pending });
-    await Promise.all([...opened.current].map((id) => loadEvents(id)));
-  }, [loadEvents]);
+    await Promise.all([...opened.current].map((id) => loadEvents(id)).concat(loadSupervision()));
+  }, [loadEvents, loadSupervision]);
 
   useEffect(() => {
     if (!enabled) return;
@@ -40,6 +63,10 @@ export function useLive(enabled: boolean, onUnauthorized: () => void) {
         const msg = JSON.parse(String(m.data)) as LiveMessage;
         if (msg.type === "session") dispatch({ type: "session", session: msg.session });
         else if (msg.type === "sessions_deleted") dispatch({ type: "deleted", ids: msg.ids });
+        else if (msg.type === "etat") {
+          dispatch({ type: "etat", etat: msg.etat });
+          refreshAlertes();
+        } else if (msg.type === "journal") dispatch({ type: "journal", entree: msg.entree });
         else dispatch({ type: "event", event: msg.event });
       };
       ws.onclose = (ev) => {
@@ -60,7 +87,7 @@ export function useLive(enabled: boolean, onUnauthorized: () => void) {
       clearTimeout(retry);
       ws?.close();
     };
-  }, [enabled, reload, onUnauthorized]);
+  }, [enabled, reload, onUnauthorized, refreshAlertes]);
 
   // Un message WebSocket perdu laisse un trou dans les numéros : on recharge cette session.
   useEffect(() => {
@@ -69,5 +96,5 @@ export function useLive(enabled: boolean, onUnauthorized: () => void) {
     }
   }, [state.events, loadEvents]);
 
-  return { state, dispatch, loadEvents };
+  return { state, dispatch, loadEvents, refreshAlertes };
 }

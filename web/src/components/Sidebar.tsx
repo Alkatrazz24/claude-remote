@@ -3,7 +3,8 @@ import { machineColor } from "../labels";
 import type { Live } from "../state";
 import { treeOrder } from "../tree";
 import { ThemeToggle } from "./ThemeToggle";
-import type { Machine, Session } from "../types";
+import type { Alerte, EtatMachine, Machine, Session } from "../types";
+import { COULEUR_SANTE, pire, sante } from "../sante";
 
 interface Props {
   route: string;
@@ -12,9 +13,13 @@ interface Props {
   live: Live;
   fresh: string | null;
   waiting: Set<string>; // sessions dont une proposition attend ta réponse
+  etats: Record<string, EtatMachine>;
+  alertes: Alerte[];
 }
 
-export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Props) {
+export function Sidebar({ route, sessions, machines, live, fresh, waiting, etats, alertes }: Props) {
+  const actives = alertes.filter((a) => !a.sourdine_jusqu_a);
+  const crit = actives.some((a) => a.gravite === "crit");
   const current = (r: string) => (route === r ? { "aria-current": true as const } : {});
   const serveurs = machines.filter((m) => m.kind === "serveur");
   return (
@@ -31,17 +36,54 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting }: Pro
       <a className="newsess" href="#/nouvelle" {...current("nouvelle")}>
         <span aria-hidden="true">+</span>Nouvelle session
       </a>
+      <nav className="nav" aria-label="Console">
+        <a href="#/ensemble" {...current("ensemble")}>
+          <span className="t">Vue d'ensemble</span>
+        </a>
+        <a href="#/alertes" {...current("alertes")}>
+          <span className="t">Alertes</span>
+          {actives.length > 0 && (
+            <span className={`count${crit ? " crit" : ""}`} title={`${actives.length} alertes actives`}>
+              {actives.length}
+            </span>
+          )}
+        </a>
+        <a href="#/journal" {...current("journal")}>
+          <span className="t">Journal des actions</span>
+        </a>
+      </nav>
       {serveurs.length > 0 && (
         <div>
           <div className="sec-t">Environnements</div>
           <nav className="nav envs" aria-label="Environnements">
-            {serveurs.map((m) => (
-              <a key={m.id} href={`#/env/${m.id}`} {...(route.split("/")[1] === m.id && route.startsWith("env/") ? { "aria-current": true as const } : {})}>
-                <span className="mdot" style={{ background: machineColor(machines, m.id) }} />
-                <span className="t">{m.name}</span>
-                <small>{machines.filter((n) => n.parent_id === m.id).length} nœuds</small>
-              </a>
-            ))}
+            {serveurs.map((m) => {
+              const noeuds = machines.filter((n) => n.parent_id === m.id);
+              const ici = route.startsWith("env/") && route.split("/")[1] === m.id;
+              const etat = pire([m, ...noeuds].map((x) => sante(x.id, etats, alertes)));
+              return (
+                <div key={m.id}>
+                  <a href={`#/env/${m.id}`} {...(ici ? { "aria-current": true as const } : {})}>
+                    <span className="mdot" style={{ background: machineColor(machines, m.id) }} />
+                    <span className="t">{m.name}</span>
+                    <small>{noeuds.length} nœuds</small>
+                    <span className="sdot" style={{ background: COULEUR_SANTE[etat] }} title={`état : ${etat}`} />
+                  </a>
+                  {noeuds.length > 0 && (
+                    <div className="tree-l">
+                      {noeuds.map((n) => (
+                        <a key={n.id} href={`#/machine/${n.id}`} className="noeud" {...current(`machine/${n.id}`)}>
+                          <span className="sdot" style={{ background: COULEUR_SANTE[sante(n.id, etats, alertes)] }} />
+                          <span className="t">{n.name}</span>
+                          {etats[n.id]?.systeme && etats[n.id]?.joignable && (
+                            <small className="mono">{Math.round(etats[n.id]?.systeme?.cpu ?? 0)} %</small>
+                          )}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </nav>
         </div>
       )}

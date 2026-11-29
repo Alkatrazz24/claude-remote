@@ -148,3 +148,53 @@ test("une commande irréversible est refusée sans même demander", async ({ pag
   await expect(page.getByText("ne doit jamais s'afficher")).toHaveCount(0);
   await expect(page.locator("[data-permission]")).toHaveCount(1); // seulement celle du test précédent
 });
+
+test("la console : vue d'ensemble relevée, Ctrl K, sourdine et demandes à valider", async ({ page }) => {
+  await page.goto("/#/ensemble");
+  await expect(page.getByRole("heading", { name: "Vue d'ensemble" })).toBeVisible();
+  // En démo, worker-1 est relevé (lectures inventées) dès le démarrage du serveur.
+  await expect(page.locator(".mtable").getByText("worker-1")).toBeVisible();
+  await expect(page.getByText("4/4")).toBeVisible();
+  await expect(page.locator(".triage").filter({ hasText: "mise(s) à jour de sécurité sur worker-1" })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Rechercher").fill("alertes");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Alertes" })).toBeVisible();
+  await page.getByRole("button", { name: "Sourdine 24 h" }).first().click();
+  await expect(page.getByRole("heading", { name: "En sourdine" })).toBeVisible();
+  await page.getByRole("button", { name: "Réveiller" }).click();
+  await expect(page.getByRole("heading", { name: "En sourdine" })).toHaveCount(0);
+
+  await page.keyboard.press("d");
+  await expect(page.getByRole("dialog", { name: "Demandes à valider" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Demandes à valider" })).toHaveCount(0);
+});
+
+test("la fiche d'une machine : relevé, historique, redémarrage confirmé puis suivi dans les tâches", async ({ page }) => {
+  await page.goto("/#/machine/worker-1");
+  await expect(page.getByRole("heading", { name: "worker-1" })).toBeVisible();
+  await expect(page.getByText(/Debian GNU\/Linux 12/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Disques" })).toBeVisible();
+  await page.getByRole("button", { name: "Redémarrer maintenant" }).click();
+  await page.getByRole("button", { name: "Confirmer : redémarrer maintenant" }).click();
+  await expect(page.getByRole("status")).toContainText("Redémarrer la machine : lancé");
+  const taches = page.getByRole("region", { name: "Tâches" });
+  await expect(taches.getByRole("cell", { name: "Redémarrer la machine" })).toBeVisible();
+  await expect(taches.locator(".pill").first()).toHaveText("fait");
+});
+
+test("un cluster : carte de chaleur, réseau, logiciels, et la fiche d'un nœud en un clic", async ({ page }) => {
+  await page.goto("/#/env/cluster-a");
+  await expect(page.getByRole("heading", { name: "Carte de chaleur" })).toBeVisible();
+  await expect(page.locator(".heatmap tbody tr")).toHaveCount(3);
+  await page.getByRole("link", { name: "Logiciels" }).click();
+  await expect(page.getByRole("heading", { name: "Versions" })).toBeVisible();
+  await expect(page.getByRole("cell", { name: "podman" })).toBeVisible();
+  await page.getByRole("link", { name: "Réseau" }).click();
+  await expect(page.getByText("22 · sshd")).toBeVisible();
+  await page.getByRole("navigation", { name: "Environnements" }).getByRole("link", { name: /gpu-2/ }).click();
+  await expect(page.getByRole("heading", { name: "gpu-2" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Fil d'Ariane" })).toContainText("cluster-a");
+});
