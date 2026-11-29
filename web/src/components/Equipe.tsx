@@ -125,11 +125,11 @@ export function EquipeClaude({
                 {ouverte ? <Pill status={s.status} /> : <span className="pill s-pause">au repos</span>}
               </div>
               <p className="note">{DOMAINES[m.domaine]}</p>
-              <p className="note mono">
+              <p className="note">
                 {m.skills.length} skills · {m.contexte ? "contexte" : "sans contexte"} · mémoire {m.memoire ? `${m.memoire.split("\n## ").length} cr` : "vide"}
               </p>
               <div className="row">
-                <button type="button" className="btn small primary" onClick={() => void ouvrir(m)}>
+                <button type="button" className="btn small" onClick={() => void ouvrir(m)}>
                   {ouverte ? "Reprendre" : "Ouvrir"}
                 </button>
                 <button type="button" className="btn small" onClick={() => setRegle(m)}>

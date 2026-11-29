@@ -21,8 +21,8 @@ export function chaleur(pct: number | undefined): string {
 
 function Case({ pct, titre }: { pct: number | undefined; titre: string }) {
   return (
-    <td className="heat" style={{ background: chaleur(pct) }} title={pct === undefined ? `${titre} : inconnu` : `${titre} : ${Math.round(pct)} %`}>
-      {pct === undefined ? "–" : Math.round(pct)}
+    <td className="heat" title={pct === undefined ? `${titre} : inconnu` : `${titre} : ${Math.round(pct)} %`}>
+      <span style={{ background: chaleur(pct) }}>{pct === undefined ? "–" : Math.round(pct)}</span>
     </td>
   );
 }

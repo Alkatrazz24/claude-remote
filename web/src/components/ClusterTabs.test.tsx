@@ -20,7 +20,7 @@ const etats = {
 
 test("carte de chaleur : une ligne par machine, les cases suivent la charge", () => {
   render(<TableauTab membres={[s01, gpu]} etats={etats} alertes={[]} />);
-  expect(screen.getByTitle("CPU : 95 %").getAttribute("style")).toContain("var(--crit)");
+  expect(screen.getByTitle("CPU : 95 %").querySelector("span")?.getAttribute("style")).toContain("var(--crit)");
   expect(screen.getAllByTitle("GPU : inconnu")).toHaveLength(2);
   expect(chaleur(50)).toContain("color-mix");
 });

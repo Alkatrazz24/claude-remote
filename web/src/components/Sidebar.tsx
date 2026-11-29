@@ -2,6 +2,7 @@ import { BASE } from "../api";
 import { machineColor } from "../labels";
 import type { Live } from "../state";
 import { treeOrder } from "../tree";
+import { Icone } from "./Icone";
 import { ThemeToggle } from "./ThemeToggle";
 import type { Alerte, EtatMachine, Machine, Session } from "../types";
 import { COULEUR_SANTE, pire, sante } from "../sante";
@@ -34,21 +35,25 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting, etats
         </a>
       )}
       <a className="newsess" href="#/nouvelle" {...current("nouvelle")}>
-        <span aria-hidden="true">+</span>Nouvelle session
+        <Icone nom="plus" />
+        Nouvelle session
       </a>
       <nav className="nav" aria-label="Console">
         <a href="#/ensemble" {...current("ensemble")}>
+          <Icone nom="ensemble" />
           <span className="t">Vue d'ensemble</span>
         </a>
         <a href="#/alertes" {...current("alertes")}>
+          <Icone nom="alertes" />
           <span className="t">Alertes</span>
           {actives.length > 0 && (
-            <span className={`count${crit ? " crit" : ""}`} title={`${actives.length} alertes actives`}>
+            <span className={`count ${crit ? "crit" : "warn"}`} title={`${actives.length} alertes actives`}>
               {actives.length}
             </span>
           )}
         </a>
         <a href="#/journal" {...current("journal")}>
+          <Icone nom="journal" />
           <span className="t">Journal des actions</span>
         </a>
       </nav>
@@ -114,17 +119,20 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting, etats
         <div className="sec-t">Vues</div>
         <nav className="nav" aria-label="Vues">
           <a href="#/claude-remote" {...current("claude-remote")}>
+            <Icone nom="app" />
             <span className="t">Claude Remote</span>
-            <small>l'app</small>
           </a>
           <a href="#/arbre" {...current("arbre")}>
+            <Icone nom="arbre" />
             <span className="t">Arbre des sessions</span>
           </a>
           <a href="#/machines" {...current("machines")}>
+            <Icone nom="machines" />
             <span className="t">Machines</span>
             <small>{machines.length}</small>
           </a>
           <a href="#/catalogue" {...(route.startsWith("catalogue") ? { "aria-current": true as const } : {})}>
+            <Icone nom="catalogue" />
             <span className="t">Plugins et skills</span>
           </a>
         </nav>
@@ -133,8 +141,8 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting, etats
         <div className="sec-t">Paramètres</div>
         <nav className="nav" aria-label="Paramètres">
           <a href="#/parametres/securite" {...(route.startsWith("parametres/securite") ? { "aria-current": true as const } : {})}>
+            <Icone nom="securite" />
             <span className="t">Sécurité</span>
-            <small>clés SSH, diagnostic</small>
           </a>
         </nav>
       </div>

@@ -1,5 +1,5 @@
 import { alerte, entree, etat } from "./supervision.fixtures";
-import { aTraiter, duree, ilYa, octets, pire, sante } from "./sante";
+import { aTraiter, duree, grouper, ilYa, octets, pire, sante, titreGroupe } from "./sante";
 import type { Approval } from "./types";
 import { initialState, reducer } from "./state";
 
@@ -18,7 +18,18 @@ test("à traiter : critique d'abord, puis accords, échecs du jour, enfin le res
   const vieux = entree(2, "erreur", "2000-01-01T00:00:00Z");
   const liste = aTraiter([alerte("w", "a"), alerte("c", "a", "crit"), alerte("m", "a", "crit", "2999-01-01")], [accord], [entree(1, "erreur"), vieux, entree(3)]);
   expect(liste.map((x) => x.genre)).toEqual(["alerte", "accord", "echec", "alerte"]);
-  expect(liste[0]).toMatchObject({ alerte: { id: "c" } });
+  expect(liste[0]).toMatchObject({ alertes: [{ id: "c" }] });
+});
+
+test("le même problème sur plusieurs machines tient en une ligne", () => {
+  const sec = (m: string) => ({ ...alerte(`${m}:securite`, m), titre: `1 mise(s) à jour de sécurité sur ${m}`, detail: "openssl" });
+  const groupes = grouper([sec("a"), sec("b"), { ...alerte("a:redemarrage", "a"), detail: "noyau" }, { ...sec("c"), detail: "curl" }]);
+  expect(groupes.map((g) => g.map((a) => a.machine_id))).toEqual([["a", "b"], ["a"], ["c"]]);
+  expect(titreGroupe(groupes[0] ?? [])).toBe("Mises à jour de sécurité");
+  expect(titreGroupe(groupes[2] ?? [])).toBe("1 mise(s) à jour de sécurité sur c");
+  expect(titreGroupe([{ ...alerte("a:echec:nginx.service", "a"), detail: "" }, { ...alerte("b:echec:nginx.service", "b"), detail: "" }])).toBe(
+    "nginx.service en échec",
+  );
 });
 
 test("formats", () => {
