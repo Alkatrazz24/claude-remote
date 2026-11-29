@@ -312,6 +312,9 @@ class SessionManager:
             decision = await future
         finally:
             self._waiting.pop(approval.id, None)
+            if not future.done() or future.cancelled():
+                # Le tour s'arrête pendant l'attente : la carte ne doit pas rester ouverte dans l'interface.
+                await asyncio.shield(self._expirer(approval))
         if self.store.get_session(session_id) is not None:
             self._set_status(session_id, SessionStatus.RUNNING)
         return decision is ApprovalDecision.APPROVED
@@ -347,8 +350,8 @@ class SessionManager:
     async def _decide_tool(self, approval: Approval, decision: ApprovalDecision) -> Approval:
         future = self._waiting.get(approval.id)
         if approval.decision is None and future is None:
-            # Plus personne n'attend (tour arrêté) : on le note, sans rien débloquer.
-            self.store.decide_approval(approval.id, ApprovalDecision.DENIED, by="tour arrêté")
+            # Plus personne n'attend (tour arrêté, serveur relancé) : on le note, sans rien débloquer.
+            await self._expirer(approval)
             raise SessionError(409, "cette demande n'attend plus : le tour de Claude s'est arrêté")
         decided = self.store.decide_approval(approval.id, decision)
         if decided is None:
@@ -361,6 +364,17 @@ class SessionManager:
         if future is not None and not future.done():
             future.set_result(decision)
         return decided
+
+    async def _expirer(self, approval: Approval) -> None:
+        """Une demande d'accord que plus rien n'attend : notée refusée, et l'interface ferme sa carte."""
+        if self.store.decide_approval(approval.id, ApprovalDecision.DENIED, by="tour arrêté") is None:
+            return  # déjà décidée
+        if self.store.get_session(approval.session_id) is not None:
+            await self._emit(
+                approval.session_id,
+                EventType.PERMISSION_DECISION,
+                {"approval_id": approval.id, "decision": ApprovalDecision.DENIED.value, "expired": True},
+            )
 
     async def _create_sub(self, parent: Session, d: dict[str, Any]) -> Session:
         machine = self.store.get_machine(str(d["machine_id"]))

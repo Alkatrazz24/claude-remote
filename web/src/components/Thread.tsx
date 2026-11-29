@@ -26,6 +26,8 @@ export type Item =
       input: string;
       reason: string;
       decision?: "approved" | "denied";
+      /** Le tour s'est arrêté avant la réponse : plus rien n'attend. */
+      expired?: boolean;
     }
   | { kind: "assistant"; seq: number; text: string }
   | { kind: "tool"; seq: number; name: string; input: string; output?: string; isError?: boolean; denied?: string }
@@ -109,7 +111,10 @@ export function toItems(events: SessionEvent[]): Item[] {
       }
       case "permission_decision": {
         const it = permissions.get(Number(p.approval_id));
-        if (it) it.decision = p.decision === "approved" ? "approved" : "denied";
+        if (it) {
+          it.decision = p.decision === "approved" ? "approved" : "denied";
+          it.expired = p.expired === true;
+        }
         break;
       }
       case "result":
@@ -187,7 +192,13 @@ function useAnswer(approvalId: number, onDecide?: Decide) {
 function PermissionCard({ it, onDecide }: { it: Extract<Item, { kind: "permission" }>; onDecide?: Decide }) {
   const { busy, error, answer } = useAnswer(it.approvalId, onDecide);
   const head =
-    it.decision === "approved" ? "Autorisé par toi" : it.decision === "denied" ? "Refusé par toi" : "Claude demande ton accord";
+    it.expired
+      ? "N'attend plus : le tour de Claude s'est arrêté"
+      : it.decision === "approved"
+        ? "Autorisé par toi"
+        : it.decision === "denied"
+          ? "Refusé par toi"
+          : "Claude demande ton accord";
   const color = it.decision === "approved" ? "var(--ok)" : it.decision ? "var(--muted)" : "var(--warn)";
   return (
     <div

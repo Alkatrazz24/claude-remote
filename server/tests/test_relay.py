@@ -265,3 +265,23 @@ async def test_le_tour_dit_pourquoi_ssh_s_est_arrete(store: Store) -> None:
     await relay.close()
     textes = " ".join(str(e.payload) for e in store.list_events(s.id))
     assert "claude-remote n'est pas installé sur la machine" in textes, textes
+
+
+async def test_un_accord_que_plus_rien_n_attend_se_referme(
+    relayed: tuple[SessionManager, RelayRunner, Callable[[], None]], store: Store
+) -> None:
+    """Le canal tombe pendant une demande d'accord : la carte se referme au lieu de rester cliquable."""
+    from claude_remote.manager import SessionError
+
+    manager, _, cut = relayed
+    s = await manager.create(on_worker("installe htop"))
+    await until(lambda: manager.get(s.id).status is SessionStatus.WAITING_APPROVAL)
+    (approval,) = store.list_approvals(pending_only=True)
+    cut()
+    await manager.drain()
+    await until(lambda: not store.list_approvals(pending_only=True))
+    fin = [e.payload for e in store.list_events(s.id) if e.type is EventType.PERMISSION_DECISION]
+    assert fin == [{"approval_id": approval.id, "decision": "denied", "expired": True}]
+    with pytest.raises(SessionError) as err:
+        await manager.decide(approval.id, ApprovalDecision.APPROVED)
+    assert err.value.code == 409
