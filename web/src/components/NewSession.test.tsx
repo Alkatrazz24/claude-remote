@@ -34,8 +34,8 @@ test("démarrer une sous-session sur worker-1 envoie la bonne demande", async ()
   await user.click(screen.getByRole("button", { name: /worker-1/ }));
   await user.clear(screen.getByLabelText("Dossier de travail"));
   await user.type(screen.getByLabelText("Dossier de travail"), "/opt/app");
-  await user.selectOptions(screen.getByLabelText("Modèle"), "sonnet");
-  await user.selectOptions(screen.getByLabelText("Effort"), "high");
+  await user.selectOptions(screen.getByLabelText("Modèle"), "Sonnet 5.5");
+  await user.selectOptions(screen.getByLabelText("Effort"), "élevé");
   await user.type(screen.getByLabelText("Consignes"), "Réponds en français.");
   await user.type(screen.getByLabelText("Premier message"), "Prépare l'application");
   await user.click(screen.getByRole("button", { name: "Démarrer la session" }));
@@ -48,7 +48,7 @@ test("démarrer une sous-session sur worker-1 envoie la bonne demande", async ()
     parent_id: "p",
     cwd: "/opt/app",
     permission_mode: "default",
-    reglages: { model: "sonnet", effort: "high", consignes: "Réponds en français.", atelier: true },
+    reglages: { model: "claude-sonnet-5-5", effort: "high", consignes: "Réponds en français.", atelier: true },
   });
 });
 

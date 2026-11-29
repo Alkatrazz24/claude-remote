@@ -73,7 +73,11 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
     START_SUBSESSION: (
         "Propose à l'utilisateur de lancer une sous-session Claude Code sur une machine du cluster, avec une consigne "
         "courte. Rien n'est lancé sans son accord. Le résultat de la sous-session te sera transmis plus tard "
-        "dans cette conversation : termine ton tour après l'appel.",
+        "dans cette conversation : termine ton tour après l'appel. Choisis le modèle et l'effort qui suffisent "
+        "à la tâche, pour ménager les tokens de l'utilisateur : claude-haiku-5-5 et effort low pour lire, "
+        "surveiller ou vérifier un état (RAID, disques, services) ; claude-sonnet-5-5 et effort medium pour des "
+        "modifications courantes ; claude-opus-5-5 et effort high seulement pour un diagnostic difficile ou une "
+        "opération délicate. L'utilisateur voit ton choix et peut le changer.",
         {
             "type": "object",
             "properties": {
@@ -81,6 +85,16 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
                 "prompt": {"type": "string", "description": "consigne autonome pour la sous-session"},
                 "title": {"type": "string", "description": "titre court"},
                 "cwd": {"type": "string", "description": "dossier de travail (facultatif)"},
+                "model": {
+                    "type": "string",
+                    "enum": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"],
+                    "description": "modèle de la sous-session (facultatif : sinon celui de cette session)",
+                },
+                "effort": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "xhigh", "max"],
+                    "description": "effort de la sous-session (facultatif)",
+                },
             },
             "required": ["machine_id", "prompt", "title"],
         },
@@ -389,13 +403,22 @@ class ClaudeRunner:
 
     async def _jouer(self, req: TurnRequest, options: ClaudeAgentOptions, emit: Emit) -> str | None:
         sdk_id: str | None = None
+        dernier: AssistantMessage | None = None  # dernier appel au modèle : il dit ce que contient la fenêtre
         async for msg in self._query(prompt=req.prompt, options=options):
             if isinstance(msg, SystemMessage):
                 if msg.subtype == "init" and isinstance(msg.data.get("session_id"), str):
                     sdk_id = msg.data["session_id"]
+                elif msg.subtype == "compact_boundary":
+                    meta = msg.data.get("compact_metadata") or {}
+                    await emit(
+                        EventType.COMPACTION,
+                        {"declencheur": str(meta.get("trigger") or "auto"), "avant": _entier(meta.get("pre_tokens"))},
+                    )
             elif isinstance(msg, AssistantMessage):
                 if msg.parent_tool_use_id:  # messages internes d'un sous-agent : pas dans le fil
                     continue
+                if msg.usage:
+                    dernier = msg
                 for block in msg.content:
                     if isinstance(block, TextBlock) and block.text.strip():
                         await emit(EventType.ASSISTANT_MESSAGE, {"text": block.text})
@@ -414,6 +437,8 @@ class ClaudeRunner:
                         )
             elif isinstance(msg, ResultMessage):
                 sdk_id = msg.session_id or sdk_id
+                if msg.usage is not None:
+                    await emit(EventType.CONTEXTE, contexte(msg, dernier))
                 if msg.is_error:
                     detail = "; ".join(msg.errors or []) or msg.result or msg.subtype
                     if CONNEXION_PERDUE.search(detail):
@@ -424,6 +449,35 @@ class ClaudeRunner:
                         )
                     raise RunnerError(f"Claude Code a échoué : {detail}")
         return sdk_id
+
+
+def _entier(v: Any) -> int:
+    return v if isinstance(v, int) and v >= 0 else 0
+
+
+def contexte(fin: ResultMessage, dernier: AssistantMessage | None) -> dict[str, Any]:
+    """Ce que montre l'app après un tour, comme `/context` dans Claude Code : la fenêtre occupée (le dernier
+    appel au modèle relit tout l'historique : ses tokens d'entrée, de cache et de sortie), sa taille, et les
+    tokens consommés par le tour entier (tous les appels, sous-agents compris)."""
+    u = dernier.usage if dernier and dernier.usage else {}
+    occupe = sum(
+        _entier(u.get(k))
+        for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens", "output_tokens")
+    )
+    modele = dernier.model if dernier else None
+    par_modele = fin.model_usage or {}
+    infos = par_modele.get(modele or "") or next(iter(par_modele.values()), None)
+    t = fin.usage or {}
+    return {
+        "modele": modele or next(iter(par_modele), None),
+        "occupe": occupe,
+        "fenetre": _entier(infos.get("contextWindow")) if infos else 0,
+        "entree": _entier(t.get("input_tokens")),
+        "sortie": _entier(t.get("output_tokens")),
+        "cache_lu": _entier(t.get("cache_read_input_tokens")),
+        "cache_cree": _entier(t.get("cache_creation_input_tokens")),
+        "cout_usd": fin.total_cost_usd if isinstance(fin.total_cost_usd, int | float) else None,
+    }
 
 
 def _key(tool_name: str, tool_input: dict[str, Any]) -> str:

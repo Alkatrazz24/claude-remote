@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
-import { KIND, hhmm, machineColor } from "../labels";
+import { KIND, hhmm, machineColor, nomModele } from "../labels";
 import { ROW, lanePath, layoutTree, rowY } from "../tree";
 import type { Machine, Session } from "../types";
 import { Activite } from "./Activite";
@@ -56,6 +56,7 @@ export function TreeGraph({
                   name={machines.find((m) => m.id === l.session.machine_id)?.name ?? l.session.machine_id}
                   color={machineColor(machines, l.session.machine_id)}
                 />
+                {l.session.reglages?.model && <span className="chip modele">{nomModele(l.session.reglages.model)}</span>}
                 <Pill status={l.session.status} />
               </span>
             </button>

@@ -19,6 +19,7 @@ from .models import (
     MachineKind,
     MachineRole,
     PrincipalCreate,
+    ReglagesUpdate,
     Session,
     SessionCreate,
     SessionKind,
@@ -115,6 +116,7 @@ class SessionManager:
 
     def tree(self) -> list[SessionNode]:
         activite = self.store.activite()
+        tokens = self.store.tokens()
         attente: dict[str, int] = {}
         for a in self.store.list_approvals(pending_only=True):
             attente[a.session_id] = attente.get(a.session_id, 0) + 1
@@ -122,7 +124,12 @@ class SessionManager:
         for s in self.store.list_sessions():
             agents, skills, outils = activite.get(s.id, ([], [], 0))
             nodes[s.id] = SessionNode(
-                **s.model_dump(), agents=agents, skills=skills, outils=outils, en_attente=attente.get(s.id, 0)
+                **s.model_dump(),
+                agents=agents,
+                skills=skills,
+                outils=outils,
+                en_attente=attente.get(s.id, 0),
+                tokens=tokens.get(s.id, 0),
             )
         roots: list[SessionNode] = []
         for node in nodes.values():
@@ -254,8 +261,32 @@ class SessionManager:
         await self._start_turn(session, text)
         return self.get(session.id)
 
+    async def regler(self, session_id: str, data: ReglagesUpdate) -> Session:
+        """Change le modèle ou l'effort à tout moment, même pendant un tour : le changement vaut à partir du
+        message suivant (chaque tour relance Claude Code en reprenant la même conversation)."""
+        session = self.get(session_id)
+        if session.status is SessionStatus.DONE:
+            raise SessionError(409, "session terminée")
+        avant = session.reglages
+        apres = avant.model_copy(update=data.model_dump(include=data.model_fields_set))
+        if (apres.model, apres.effort) == (avant.model, avant.effort):
+            return session
+        session = self.store.update_session(session_id, reglages=apres)
+        await self._emit(session_id, EventType.REGLAGES, {"model": apres.model, "effort": apres.effort})
+        self._publish_session(session)
+        return session
+
     # --- orchestration (jalon 4) ---------------------------------------------------
-    async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str:
+    async def propose_subsession(
+        self,
+        parent_id: str,
+        machine_id: str,
+        cwd: str,
+        prompt: str,
+        title: str,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> str:
         """Outil de l'orchestrateur : rien n'est lancé sans l'accord de l'utilisateur."""
         parent = self.get(parent_id)
         if self.store.get_machine(machine_id) is None:
@@ -265,6 +296,10 @@ class SessionManager:
             return "La consigne est vide : précise ce que la sous-session doit faire."
         details: dict[str, Any] = {"machine_id": machine_id, "cwd": cwd or parent.cwd, "prompt": prompt.strip()}
         details["title"] = (title.strip() or _title_from(prompt))[:120]
+        # Modèle et effort choisis par l'orchestrateur pour cette tâche ; sinon ceux de la session principale.
+        choix = _reglages_sures(model, effort)
+        details["model"] = choix.model if "model" in choix.model_fields_set else parent.reglages.model
+        details["effort"] = choix.effort if "effort" in choix.model_fields_set else parent.reglages.effort
         approval = self.store.add_approval(parent_id, LAUNCH, details)
         await self._emit(parent_id, EventType.LAUNCH_REQUEST, {"approval_id": approval.id, **details})
         return (
@@ -319,7 +354,9 @@ class SessionManager:
             self._set_status(session_id, SessionStatus.RUNNING)
         return decision is ApprovalDecision.APPROVED
 
-    async def decide(self, approval_id: int, decision: ApprovalDecision) -> Approval:
+    async def decide(
+        self, approval_id: int, decision: ApprovalDecision, reglages: ReglagesUpdate | None = None
+    ) -> Approval:
         """Réponse de l'utilisateur à une demande d'accord (sous-session ou outil)."""
         approval = self.store.get_approval(approval_id)
         if approval is None:
@@ -331,6 +368,8 @@ class SessionManager:
             raise SessionError(409, "cette demande a déjà reçu une réponse")
         parent = self.get(decided.session_id)
         d = decided.details
+        if reglages is not None:  # la personne a changé le modèle ou l'effort sur la carte
+            d = {**d, **reglages.model_dump(include=reglages.model_fields_set)}
         payload: dict[str, Any] = {"approval_id": approval_id, "decision": decision.value}
         if decision is ApprovalDecision.APPROVED:
             sub = await self._create_sub(parent, d)
@@ -390,8 +429,15 @@ class SessionManager:
                 permission_mode=parent.permission_mode,
                 status=SessionStatus.WAITING_INPUT,
                 runs_on=runs_on,
-                # Même modèle et même effort que l'orchestrateur ; l'atelier est celui de sa propre machine.
-                reglages=parent.reglages.model_copy(update={"consignes": None}),
+                # Le modèle et l'effort choisis pour la tâche (ceux de l'orchestrateur par défaut) ; l'atelier est
+                # celui de sa propre machine.
+                reglages=parent.reglages.model_copy(
+                    update={
+                        "consignes": None,
+                        "model": d.get("model", parent.reglages.model),
+                        "effort": d.get("effort", parent.reglages.effort),
+                    }
+                ),
                 created_at=now(),
             )
         )
@@ -465,6 +511,9 @@ class SessionManager:
         """Attend la fin de tous les tours en cours (tests, arrêt propre)."""
         while self._tasks:
             await asyncio.gather(*list(self._tasks), return_exceptions=True)
+            # Une tâche finie ne quitte l'ensemble qu'à son rappel : sans ce passage de main, attendre une tâche
+            # déjà finie ne rend jamais la main et la boucle tourne sans fin.
+            await asyncio.sleep(0)
 
     # --- interne --------------------------------------------------------------------
     def _ouverte(self, kind: SessionKind) -> Session | None:
@@ -551,6 +600,19 @@ def _decrire(m: Machine) -> str:
     if m.kind is MachineKind.NOEUD:
         return f"{m.id} (nœud" + (f" du serveur {m.parent_id})" if m.parent_id else ")")
     return f"{m.id} (serveur)" if m.kind is MachineKind.SERVEUR else f"{m.id} ({m.role.value})"
+
+
+def _reglages_sures(model: str | None, effort: str | None) -> ReglagesUpdate:
+    """Ce que Claude a proposé, s'il est valide ; un champ invalide ou vide est ignoré (on garde le défaut)."""
+    champs: dict[str, str] = {}
+    for nom, v in (("model", model), ("effort", effort)):
+        if v:
+            try:
+                ReglagesUpdate(**{nom: v})
+            except ValueError:
+                continue
+            champs[nom] = v
+    return ReglagesUpdate(**champs)
 
 
 def _new_id() -> str:

@@ -159,3 +159,75 @@ async def test_approvals_api(client: httpx.AsyncClient, manager: SessionManager,
     again = await client.post(f"/api/approvals/{pending[0]['id']}", json={"decision": "denied"})
     assert again.status_code == 409
     assert (await client.post("/api/approvals/999", json={"decision": "denied"})).status_code == 404
+
+
+async def test_modele_choisi_par_tache_et_tokens_par_session(
+    manager: SessionManager, store: Store, runner: FakeRunner
+) -> None:
+    from claude_remote.models import Reglages, ReglagesUpdate
+
+    runner.contexte = True
+    runner.when("consigne de l'orchestrateur", say("RAID sain."), use(RETURN_RESULT, summary="md0 sain"))
+    runner.when("résultat de la sous-session", say("Bien reçu."))
+    runner.when(
+        "surveille",
+        use(
+            START_SUBSESSION,
+            machine_id="worker-1",
+            title="RAID",
+            prompt="Lis /proc/mdstat.",
+            model="claude-haiku-5-5",
+            effort="low",
+        ),
+        use(
+            START_SUBSESSION, machine_id="worker-1", title="Pilotes", prompt="Installe.", model="-rf /", effort="turbo"
+        ),
+    )
+    reglages = Reglages(model="claude-opus-5-5", effort="high")
+    p = await manager.create(
+        SessionCreate(kind=SessionKind.PRINCIPAL, machine_id="main", prompt="surveille le RAID", reglages=reglages)
+    )
+    await manager.drain()
+    raid, pilotes = store.list_approvals(pending_only=True)
+    assert (raid.details["model"], raid.details["effort"]) == ("claude-haiku-5-5", "low")  # le choix de Claude
+    assert (pilotes.details["model"], pilotes.details["effort"]) == ("claude-opus-5-5", "high")  # invalide : hérité
+    launches = [e.payload for e in store.list_events(p.id) if e.type is EventType.LAUNCH_REQUEST]
+    assert launches[0]["model"] == "claude-haiku-5-5"  # visible sur la carte
+
+    sub = manager.get((await manager.decide(raid.id, ApprovalDecision.APPROVED)).created_session_id or "")
+    assert (sub.reglages.model, sub.reglages.effort) == ("claude-haiku-5-5", "low")
+    # La personne change le modèle proposé sur la carte avant de lancer.
+    choix = ReglagesUpdate(model="claude-sonnet-5-5")
+    sub2 = manager.get((await manager.decide(pilotes.id, ApprovalDecision.APPROVED, choix)).created_session_id or "")
+    assert (sub2.reglages.model, sub2.reglages.effort) == ("claude-sonnet-5-5", "high")
+    await manager.drain()
+
+    (racine,) = [n for n in manager.tree() if n.id == p.id]
+    enfants = {n.id: n for n in racine.children}
+    assert racine.tokens > 0 and enfants[sub.id].tokens > 0
+    contexte = [e.payload for e in store.list_events(sub.id) if e.type is EventType.CONTEXTE]
+    assert contexte[0]["modele"] == "claude-haiku-5-5"
+    attendu = sum(c["entree"] + c["sortie"] + c["cache_lu"] + c["cache_cree"] for c in contexte)
+    assert enfants[sub.id].tokens == attendu
+
+
+async def test_carte_de_lancement_avec_d_autres_reglages(
+    client: httpx.AsyncClient, store: Store, scripted: FakeRunner
+) -> None:
+    await client.post("/api/sessions", json={"kind": "principal", "machine_id": "main", "prompt": "prépare worker-1"})
+    for _ in range(50):
+        pending = (await client.get("/api/approvals?pending=true")).json()
+        if pending:
+            break
+        import asyncio
+
+        await asyncio.sleep(0.02)
+    r = await client.post(
+        f"/api/approvals/{pending[0]['id']}", json={"decision": "approved", "reglages": {"effort": "turbo"}}
+    )
+    assert r.status_code == 422
+    r = await client.post(
+        f"/api/approvals/{pending[0]['id']}", json={"decision": "approved", "reglages": {"model": "claude-haiku-5-5"}}
+    )
+    assert r.status_code == 200, r.text
+    assert store.get_session(r.json()["created_session_id"]).reglages.model == "claude-haiku-5-5"  # type: ignore[union-attr]

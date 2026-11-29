@@ -470,3 +470,27 @@ button.chip:hover { border-color: var(--accent) }
 details.doc { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 6px }
 details.doc summary { cursor: pointer }
 .doc-texte { margin: 8px 0 2px; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--f-mono); font-size: .78rem; line-height: 1.5 }
+
+/* Modèle, effort et contexte d'une discussion (PiloteSession) */
+.pilote { display: inline-flex; gap: 6px; align-items: center; flex-wrap: wrap }
+.pilote select.chip { color: var(--fg); cursor: pointer; padding-right: 6px }
+.pilote select.chip:hover:not(:disabled) { border-color: var(--accent) }
+.jauge { display: inline-flex; gap: 6px; align-items: center; font-size: .78rem; color: var(--muted); font-variant-numeric: tabular-nums }
+.jauge .barre { width: 44px; height: 5px; border-radius: 3px; background: var(--line); overflow: hidden }
+.jauge .barre i { display: block; height: 100%; background: var(--accent); transition: width var(--dur-state) ease }
+.jauge.haute .barre i { background: var(--warn) }
+.jauge.haute { color: var(--warn) }
+.repere { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .78rem; margin: 6px 0 }
+.repere::before, .repere::after { content: ""; flex: 1; border-top: 1px dashed var(--line) }
+
+/* Une longue session se lit dans son cadre : le fil défile seul (molette), la saisie et le panneau restent en
+   place. Sur écran étroit, la page défile normalement. */
+@media (min-width: 1001px) {
+  main:has(> .screen > .sess) { height: calc(100dvh - 16px); min-height: 0 }
+  .sess .chat { min-height: 0 }
+  .sess .msgs { overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable }
+  .sess .msgs > * { flex-shrink: 0 } /* sans quoi les blocs se tassent au lieu de défiler */
+  .sess .side { overflow-y: auto; min-height: 0 }
+}
+.msgs .en-bas { position: sticky; bottom: 8px; align-self: center; margin-top: auto; z-index: 3; box-shadow: var(--shadow-2); border-radius: 999px }
+.chip.modele { font-size: .7rem; padding: 0 6px; color: var(--muted) }

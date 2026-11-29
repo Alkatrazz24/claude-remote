@@ -131,7 +131,7 @@ async def test_clore_rattache_et_review(equipe: tuple[httpx.AsyncClient, Session
         r.status_code == 201 and r.json()["title"].startswith("Review ponytail · ") and r.json()["parent_id"] == n["id"]
     )
     await manager.drain()
-    texte = manager.store.list_events(r.json()["id"])[-1].payload["text"]
+    texte = manager.store.list_events(r.json()["id"])[-2].payload["text"]  # la dernière : le contexte
     assert "- [important]" in texte and "- [détail]" in texte
     r = await c.post(
         f"/api/sessions/{n['id']}/clore",

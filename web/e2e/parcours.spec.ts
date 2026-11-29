@@ -28,6 +28,48 @@ test("démarrer la session principale et voir Claude répondre", async ({ page }
   await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
 });
 
+test("changer de modèle et d'effort en pleine discussion, et voir le contexte", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
+  await expect(page.locator(".jauge")).toHaveText(/\d+ %/); // le faux Claude rend compte de sa fenêtre
+  await page.getByLabel("Modèle de la session").selectOption({ label: "Sonnet 5.5" });
+  await expect(page.getByText("Modèle : Sonnet 5.5 · effort par défaut, à partir du prochain message")).toBeVisible();
+  await page.getByLabel("Effort de la session").selectOption({ label: "Effort faible" });
+  await expect(page.getByText("Modèle : Sonnet 5.5 · effort faible, à partir du prochain message")).toBeVisible();
+
+  await page.getByLabel(/Message à/).fill("compacte l'historique");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText(/Contexte compacté automatiquement : [\d,]+ k tokens résumés/)).toBeVisible();
+  await expect(page.getByText("Contexte compacté, je continue avec le résumé.")).toBeVisible();
+  await expect(page.locator(".side")).toContainText("Dernier modèleSonnet 5.5");
+  await expect(page.locator(".side")).toContainText(/Compactions\d\d:\d\d \(auto/);
+});
+
+test("une longue session se lit à la molette : le fil ne ramène pas en bas", async ({ page }) => {
+  await page.goto("/");
+  const fil = page.locator(".msgs");
+  await expect(page.getByText("Contexte compacté, je continue avec le résumé.")).toBeVisible();
+  for (let i = 1; (await fil.evaluate((el) => el.scrollHeight <= el.clientHeight)) && i < 8; i++) {
+    await page.getByLabel(/Message à/).fill(`Remplissage ${i}`);
+    await page.getByRole("button", { name: "Envoyer" }).click();
+    await expect(page.getByText(`Reçu : Remplissage ${i}`)).toBeVisible();
+    await expect(page.locator(".head .pill")).toHaveText("attend ton message");
+  }
+  await expect(page.getByRole("button", { name: "Envoyer" })).toBeInViewport(); // la saisie reste à l'écran
+  await page.waitForTimeout(600); // la fin du défilement doux vers le dernier message
+  await fil.evaluate((el) => el.scrollTo({ top: 0 }));
+  await expect(page.getByRole("button", { name: /Aller en bas/ })).toBeVisible();
+  await page.getByLabel(/Message à/).fill("Pendant que je relis");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("button", { name: /\d+ nouveaux?/ })).toBeVisible();
+  // On n'a pas été ramené en bas : on lit toujours le haut du fil.
+  expect(await fil.evaluate((el) => el.scrollTop)).toBeLessThan(100);
+  await expect(page.locator(".head .pill")).toHaveText("attend ton message");
+  await page.getByRole("button", { name: /\d+ nouveaux?/ }).click();
+  await expect(page.getByText("Reçu : Pendant que je relis")).toBeInViewport();
+  await expect(page.locator(".en-bas")).toHaveCount(0);
+});
+
 test("forker ici crée une branche sans toucher à l'origine", async ({ page }) => {
   await page.goto("/"); // l'écran par défaut est la principale ouverte
   await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
@@ -88,12 +130,16 @@ test("l'orchestrateur propose une sous-session, l'utilisateur la lance, le résu
   const card = page.locator("[data-launch]").last();
   await expect(card).toContainText("L'orchestrateur propose une sous-session · Préparer worker-1");
   await expect(card).toContainText("Vérifie le système.");
+  // Une simple vérification : Claude propose le modèle le plus léger, modifiable avant de lancer.
+  await expect(card.getByLabel("Modèle")).toHaveValue("claude-haiku-5-5");
+  await expect(card).toContainText("choisi par Claude pour cette tâche");
   await expect(page.getByText("Proposer une sous-session · Préparer worker-1")).toBeVisible();
   // Rien n'est lancé sans accord : la sous-session n'existe pas encore.
   await expect(page.getByRole("navigation", { name: "Sessions" }).getByText("Préparer worker-1")).toHaveCount(0);
 
   await card.getByRole("button", { name: "Lancer" }).click();
   await expect(card).toContainText("Sous-session lancée avec ton accord");
+  await expect(card).toContainText("Haiku 5.5 · effort faible");
   await expect(page.locator(".result").filter({ hasText: "Résultat renvoyé par" })).toContainText("Debian GNU/Linux 12");
   await expect(page.getByText("Bien reçu. La sous-session a terminé")).toBeVisible();
   await expect(page.locator(".result").filter({ hasText: "Résultat renvoyé par" })).toHaveCount(1);
@@ -103,6 +149,8 @@ test("l'orchestrateur propose une sous-session, l'utilisateur la lance, le résu
   await expect(page.locator(".copied").filter({ hasText: "Consigne de" })).toContainText("Vérifie le système.");
   await expect(page.getByText("Renvoyé à la session principale", { exact: true })).toBeVisible();
   await expect(page.locator(".head .pill")).toHaveText("terminée");
+  await expect(page.locator(".side")).toContainText("Dernier modèleHaiku 5.5");
+  await expect(page.locator(".side")).toContainText(/Tokens[\d,]+ k/);
 });
 
 test("refuser une proposition : rien n'est lancé", async ({ page }) => {

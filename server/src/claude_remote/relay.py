@@ -360,10 +360,18 @@ class _RemoteOrchestrator:
         self._server = server
         self._turn = turn_id
 
-    async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str:
-        return str(
-            await self._server.call(self._turn, "propose_subsession", [parent_id, machine_id, cwd, prompt, title])
-        )
+    async def propose_subsession(
+        self,
+        parent_id: str,
+        machine_id: str,
+        cwd: str,
+        prompt: str,
+        title: str,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> str:
+        args = [parent_id, machine_id, cwd, prompt, title, model, effort]
+        return str(await self._server.call(self._turn, "propose_subsession", args))
 
     async def list_sessions(self) -> str:
         return str(await self._server.call(self._turn, "list_sessions", []))

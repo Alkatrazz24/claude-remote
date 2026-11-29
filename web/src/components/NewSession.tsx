@@ -1,10 +1,8 @@
 import { useState } from "react";
 import { api } from "../api";
-import { MODE, machineColor, machineType } from "../labels";
+import { EFFORTS, MODE, MODELES, machineColor, machineType } from "../labels";
 import { ACTIVE, type Machine, type PermissionMode, type Reglages, type Session, type SessionKind } from "../types";
 
-const MODELES = ["opus", "sonnet", "haiku"];
-const EFFORTS: NonNullable<Reglages["effort"]>[] = ["low", "medium", "high", "xhigh", "max"];
 
 interface Props {
   machines: Machine[];
@@ -238,7 +236,9 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
             <select id="f-model" value={reglages.model ?? ""} disabled={isFork} onChange={(e) => regle({ model: e.target.value || null })}>
               <option value="">par défaut</option>
               {MODELES.map((m) => (
-                <option key={m}>{m}</option>
+                <option key={m.id} value={m.id} title={m.aide}>
+                  {m.nom}
+                </option>
               ))}
             </select>
             <label htmlFor="f-effort">Effort</label>
@@ -249,8 +249,10 @@ export function NewSession({ machines, sessions, onCreated, reducedMotion }: Pro
               onChange={(e) => regle({ effort: (e.target.value || null) as Reglages["effort"] })}
             >
               <option value="">par défaut</option>
-              {EFFORTS.map((m) => (
-                <option key={m}>{m}</option>
+              {(Object.keys(EFFORTS) as NonNullable<Reglages["effort"]>[]).map((k) => (
+                <option key={k} value={k}>
+                  {EFFORTS[k]}
+                </option>
               ))}
             </select>
             <label htmlFor="f-consignes">Consignes</label>

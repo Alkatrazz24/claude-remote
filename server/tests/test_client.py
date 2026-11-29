@@ -143,10 +143,10 @@ async def test_chaque_serveur_garde_ses_sessions(poste: str) -> None:
         assert [m["id"] for m in (await h.get("/s/a/api/machines")).json()] == ["main"]
         for _ in range(50):
             events = (await h.get(f"/s/a/api/sessions/{sid}/events", params={"after": 0})).json()
-            if len(events) >= 3:
+            if events and events[-1]["type"] == "contexte":  # fin du tour
                 break
             await asyncio.sleep(0.05)
-        assert events[-1]["payload"]["text"] == "Reçu : Bonjour"
+        assert [e["payload"]["text"] for e in events if e["type"] == "assistant_message"][-1] == "Reçu : Bonjour"
 
         auth = {"Authorization": "Bearer secret-de-b"}
         assert (await h.get("/s/b/api/sessions")).status_code == 401  # le refus du serveur passe tel quel

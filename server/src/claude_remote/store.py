@@ -370,11 +370,14 @@ class Store:
             self._db.execute(f"DELETE FROM sessions WHERE id IN ({marks})", ids)
 
     def update_session(self, session_id: str, **fields: Any) -> Session:
-        allowed = {"status", "sdk_session_id", "title", "parent_id"}
+        allowed = {"status", "sdk_session_id", "title", "parent_id", "reglages"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"champs non modifiables : {sorted(unknown)}")
-        values = {k: (v.value if isinstance(v, SessionStatus) else v) for k, v in fields.items()}
+        values = {
+            k: v.value if isinstance(v, SessionStatus) else v.model_dump_json() if isinstance(v, Reglages) else v
+            for k, v in fields.items()
+        }
         values["updated_at"] = now()
         sets = ", ".join(f"{k} = ?" for k in values)
         with self._lock, self._db:
@@ -434,6 +437,18 @@ class Store:
             elif r["nom"] == "Skill" and r["skill"]:
                 skills.setdefault(sid, set()).add(str(r["skill"]))
         return {sid: (sorted(agents.get(sid, ())), sorted(skills.get(sid, ())), n) for sid, n in outils.items()}
+
+    def tokens(self) -> dict[str, int]:
+        """Par session : tokens consommés depuis le début (entrée, cache écrit et lu, sortie), selon les
+        comptes rendus de fin de tour."""
+        rows = self._db.execute(
+            "SELECT session_id, SUM(COALESCE(json_extract(payload, '$.entree'), 0)"
+            " + COALESCE(json_extract(payload, '$.sortie'), 0) + COALESCE(json_extract(payload, '$.cache_lu'), 0)"
+            " + COALESCE(json_extract(payload, '$.cache_cree'), 0)) AS n"
+            " FROM events WHERE type = ? GROUP BY session_id",
+            (EventType.CONTEXTE.value,),
+        ).fetchall()
+        return {r["session_id"]: int(r["n"] or 0) for r in rows}
 
     def count_events(self, session_id: str) -> int:
         row = self._db.execute("SELECT COUNT(*) FROM events WHERE session_id = ?", (session_id,)).fetchone()

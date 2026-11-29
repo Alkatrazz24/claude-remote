@@ -32,7 +32,16 @@ test("montre les réglages et ce que la session a utilisé", async () => {
   expect(await screen.findByText("stockage, general-purpose")).toBeInTheDocument();
   expect(screen.getByText("atelier:zfs")).toBeInTheDocument();
   expect(screen.getByText("12 appels · 1 accord en attente")).toBeInTheDocument();
-  expect(screen.getByText("opus")).toBeInTheDocument();
+  expect(screen.getByText("opus")).toBeInTheDocument(); // alias : affiché tel quel
+  expect(screen.getByText("élevé")).toBeInTheDocument();
   expect(screen.getByText("non chargé")).toBeInTheDocument();
   expect(screen.getByText("Prudence.")).toBeInTheDocument();
+});
+
+test("tokens de la session et total avec ses sous-sessions", async () => {
+  vi.spyOn(api, "tree").mockResolvedValue([
+    node("p", [node("s", [node("f", [], { tokens: 500 })], { tokens: 2_000 }), node("t", [], { tokens: 1_000 })], { tokens: 40_000 }),
+  ]);
+  render(<Activite s={{ ...base, id: "p", title: "p" }} />);
+  expect(await screen.findByText("40 k · 43,5 k avec 3 sous-sessions")).toBeInTheDocument();
 });

@@ -130,3 +130,18 @@ async def test_mise_en_place_de_la_session_principale(client: httpx.AsyncClient,
     assert (await client.post("/api/principal", json={"reglages": {"effort": "turbo"}})).status_code == 422
     arbre = (await client.get("/api/sessions/tree")).json()
     assert arbre[0]["agents"] == [] and arbre[0]["outils"] == 0 and "en_attente" in arbre[0]
+
+
+async def test_changer_le_modele_d_une_session(client: httpx.AsyncClient, manager: SessionManager) -> None:
+    r = await client.post("/api/sessions", json={"kind": "independent", "machine_id": "main", "prompt": "x"})
+    sid = r.json()["id"]
+    r = await client.patch(f"/api/sessions/{sid}/reglages", json={"model": "claude-fable-5-2", "effort": "max"})
+    assert r.status_code == 200, r.text
+    assert r.json()["reglages"]["model"] == "claude-fable-5-2" and r.json()["reglages"]["effort"] == "max"
+    assert (await client.patch(f"/api/sessions/{sid}/reglages", json={"effort": "turbo"})).status_code == 422
+    assert (await client.patch(f"/api/sessions/{sid}/reglages", json={"model": "-rf /"})).status_code == 422
+    assert (await client.patch("/api/sessions/inconnue/reglages", json={})).status_code == 404
+    await manager.drain()
+    events = (await client.get(f"/api/sessions/{sid}/events")).json()
+    changes = [e["payload"] for e in events if e["type"] == "reglages"]
+    assert changes == [{"model": "claude-fable-5-2", "effort": "max"}]

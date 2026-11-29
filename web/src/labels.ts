@@ -79,3 +79,28 @@ export function claudeState(r: MachineCheck): EtatClaude {
   if (r.claude_connecte === false) return { ok: false, aConnecter: true, text: `Claude Code ${r.claude_code} est installé mais pas connecté.` };
   return { ok: true, aConnecter: true, text: `Claude Code ${r.claude_code} est installé ; sa connexion n'a pas pu être vérifiée (version trop ancienne ?).` };
 }
+
+/** Les modèles proposés dans les sessions (ids actuels de Claude Code) ; « par défaut » : celui de Claude Code. */
+export const MODELES: { id: string; nom: string; aide: string }[] = [
+  { id: "claude-opus-5-5", nom: "Opus 5.5", aide: "le plus capable, pour le travail difficile" },
+  { id: "claude-sonnet-5-5", nom: "Sonnet 5.5", aide: "rapide et solide, pour le quotidien" },
+  { id: "claude-haiku-5-5", nom: "Haiku 5.5", aide: "le plus rapide et le plus léger" },
+  { id: "claude-fable-5-2", nom: "Fable 5.2", aide: "la famille Fable" },
+];
+
+/** Nom lisible d'un modèle ; un id inconnu (alias, ancien modèle, variante [1m]) reste tel quel. */
+export function nomModele(id: string | null | undefined): string {
+  if (!id) return "par défaut";
+  const base = id.replace(/\[1m\]$/, "");
+  const m = MODELES.find((x) => x.id === base || base.startsWith(`${x.id}-`));
+  return m ? `${m.nom}${base !== id ? " (1M)" : ""}` : id;
+}
+
+export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
+export const EFFORTS: Record<Effort, string> = {
+  low: "faible",
+  medium: "moyen",
+  high: "élevé",
+  xhigh: "très élevé",
+  max: "maximal",
+};

@@ -1,4 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
+import { tokens } from "../contexte";
+import { EFFORTS, type Effort, MODELES, nomModele } from "../labels";
 import type { Session, SessionEvent } from "../types";
 
 export type Notice = "brief" | "result" | "failed" | "denied" | "batch";
@@ -15,6 +17,8 @@ export type Item =
       machine: string;
       cwd: string;
       prompt: string;
+      model: string | null; // proposés par l'orchestrateur pour cette tâche
+      effort: Effort | null;
       decision?: "approved" | "denied";
       sessionId?: string;
     }
@@ -32,7 +36,8 @@ export type Item =
   | { kind: "assistant"; seq: number; text: string }
   | { kind: "tool"; seq: number; name: string; input: string; output?: string; isError?: boolean; denied?: string }
   | { kind: "error"; seq: number; text: string }
-  | { kind: "cloture"; seq: number; text: string };
+  | { kind: "cloture"; seq: number; text: string }
+  | { kind: "repere"; seq: number; text: string }; // modèle changé, contexte compacté
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -83,6 +88,8 @@ export function toItems(events: SessionEvent[]): Item[] {
           machine: str(p.machine_id),
           cwd: str(p.cwd),
           prompt: str(p.prompt),
+          model: str(p.model) || null,
+          effort: (str(p.effort) || null) as Effort | null,
         };
         launches.set(l.approvalId, l);
         items.push(l);
@@ -162,6 +169,18 @@ export function toItems(events: SessionEvent[]): Item[] {
       case "cloture":
         items.push({ kind: "cloture", seq: e.seq, text: str(p.compte_rendu) });
         break;
+      case "reglages": {
+        const effort = str(p.effort) as Effort;
+        const t = `Modèle : ${nomModele(str(p.model))} · effort ${EFFORTS[effort] ?? "par défaut"}, à partir du prochain message`;
+        items.push({ kind: "repere", seq: e.seq, text: t });
+        break;
+      }
+      case "compaction": {
+        const qui = p.declencheur === "manual" ? "à la demande" : "automatiquement";
+        const avant = typeof p.avant === "number" && p.avant > 0 ? ` : ${tokens(p.avant)} tokens résumés` : "";
+        items.push({ kind: "repere", seq: e.seq, text: `Contexte compacté ${qui}${avant}` });
+        break;
+      }
       default:
         break;
     }
@@ -169,18 +188,19 @@ export function toItems(events: SessionEvent[]): Item[] {
   return items;
 }
 
-type Decide = (approvalId: number, decision: "approved" | "denied") => Promise<void>;
+type Choix = { model?: string | null; effort?: Effort | null };
+type Decide = (approvalId: number, decision: "approved" | "denied", reglages?: Choix) => Promise<void>;
 
 /** Envoie la réponse à une demande d'accord ; les boutons restent bloqués jusqu'à la décision. */
 function useAnswer(approvalId: number, onDecide?: Decide) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  async function answer(d: "approved" | "denied") {
+  async function answer(d: "approved" | "denied", reglages?: Choix) {
     if (!onDecide) return;
     setBusy(true);
     setError(null);
     try {
-      await onDecide(approvalId, d);
+      await onDecide(approvalId, d, reglages);
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);
@@ -232,6 +252,11 @@ function PermissionCard({ it, onDecide }: { it: Extract<Item, { kind: "permissio
 
 function LaunchCard({ it, sessions, onDecide }: { it: Extract<Item, { kind: "launch" }>; sessions: Session[]; onDecide?: Decide }) {
   const { busy, error, answer } = useAnswer(it.approvalId, onDecide);
+  const [model, setModel] = useState(it.model ?? "");
+  const [effort, setEffort] = useState<string>(it.effort ?? "");
+  const change = model !== (it.model ?? "") || effort !== (it.effort ?? "");
+  const lancer = () =>
+    void answer("approved", change ? { model: model || null, effort: (effort || null) as Effort | null } : undefined);
   const launched = it.sessionId ? sessions.find((s) => s.id === it.sessionId) : undefined;
   const head =
     it.decision === "approved"
@@ -249,11 +274,44 @@ function LaunchCard({ it, sessions, onDecide }: { it: Extract<Item, { kind: "lau
         <span className="mono">{it.machine}</span>
         <span>Dossier</span>
         <span className="mono">{it.cwd}</span>
+        {it.decision ? (
+          <>
+            <span>Modèle</span>
+            <span>
+              {nomModele(launched?.reglages?.model ?? it.model)} · effort{" "}
+              {EFFORTS[(launched?.reglages?.effort ?? it.effort) as Effort] ?? "par défaut"}
+            </span>
+          </>
+        ) : (
+          <>
+            <label htmlFor={`lm-${it.approvalId}`}>Modèle</label>
+            <span className="pilote">
+              <select id={`lm-${it.approvalId}`} className="chip" value={model} onChange={(e) => setModel(e.target.value)}>
+                <option value="">Par défaut</option>
+                {it.model && !MODELES.some((m) => m.id === it.model) && <option value={it.model}>{it.model}</option>}
+                {MODELES.map((m) => (
+                  <option key={m.id} value={m.id} title={m.aide}>
+                    {m.nom}
+                  </option>
+                ))}
+              </select>
+              <select aria-label="Effort" className="chip" value={effort} onChange={(e) => setEffort(e.target.value)}>
+                <option value="">Effort par défaut</option>
+                {(Object.keys(EFFORTS) as Effort[]).map((k) => (
+                  <option key={k} value={k}>
+                    Effort {EFFORTS[k]}
+                  </option>
+                ))}
+              </select>
+              {(it.model || it.effort) && !change && <span className="note">choisi par Claude pour cette tâche</span>}
+            </span>
+          </>
+        )}
       </div>
       <div className="tool">{it.prompt}</div>
       {!it.decision && (
         <div className="row">
-          <button className="btn primary small" type="button" disabled={busy || !onDecide} onClick={() => void answer("approved")}>
+          <button className="btn primary small" type="button" disabled={busy || !onDecide} onClick={lancer}>
             Lancer
           </button>
           <button className="btn small" type="button" disabled={busy || !onDecide} onClick={() => void answer("denied")}>
@@ -381,6 +439,12 @@ export function Thread({ events, machineName, color, running, sessions = [], onD
                 </b>
                 {it.denied && <span className="why">Refusé par claude-remote : {it.denied}</span>}
                 {it.output && !it.denied && <span className="out">{it.output}</span>}
+              </div>
+            );
+          case "repere":
+            return (
+              <div key={it.seq} className="repere" {...a} style={style}>
+                <span>{it.text}</span>
               </div>
             );
           case "error":

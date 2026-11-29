@@ -48,8 +48,9 @@ async def test_demo_runner_reads_then_answers(store: Store) -> None:
         EventType.TOOL,
         EventType.TOOL_RESULT,
         EventType.ASSISTANT_MESSAGE,
+        EventType.CONTEXTE,  # comme le vrai Claude Code : la fenêtre de contexte en fin de tour
     ]
-    assert store.list_events(s.id)[-1].payload["text"] == "Reçu : bonjour"
+    assert store.list_events(s.id)[-2].payload["text"] == "Reçu : bonjour"
 
 
 async def test_relay_machines_get_an_ssh_channel(store: Store) -> None:
