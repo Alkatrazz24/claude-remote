@@ -930,7 +930,7 @@ def create_app(
 
     @app.post("/api/approvals/{approval_id}", dependencies=api)
     async def answer_approval(approval_id: int, data: ApprovalAnswer) -> Approval:
-        return await manager.decide(approval_id, data.decision)
+        return await manager.decide(approval_id, data.decision, data.reglages)
 
     @app.websocket("/ws")
     async def live(ws: WebSocket, t: Annotated[str | None, Query()] = None) -> None:

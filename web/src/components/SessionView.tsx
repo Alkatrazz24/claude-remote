@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { resumeContexte } from "../contexte";
 import { KIND, MODE, hhmm, machineColor } from "../labels";
-import type { Machine, Session, SessionEvent } from "../types";
+import type { Machine, Reglages, Session, SessionEvent } from "../types";
 import { MachineTag, Pill, useToast } from "./bits";
 import { Activite } from "./Activite";
 import { ChoixModele, DetailContexte, JaugeContexte } from "./PiloteSession";
@@ -49,8 +49,8 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
   }, [forkParent, parentEvents, loadEvents]);
   const copied = forkParent && parentEvents ? parentEvents.filter((e) => e.seq <= (s.fork_point ?? Infinity)) : [];
 
-  const decide = async (id: number, decision: "approved" | "denied") => {
-    await api.decide(id, decision);
+  const decide = async (id: number, decision: "approved" | "denied", reglages?: Partial<Pick<Reglages, "model" | "effort">>) => {
+    await api.decide(id, decision, reglages);
     toast(decision === "approved" ? "Sous-session lancée" : "Proposition refusée");
   };
 

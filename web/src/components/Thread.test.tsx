@@ -84,7 +84,7 @@ test("Lancer et Refuser transmettent la décision, puis la carte montre la sous-
   const request = ev(1, "launch_request", { approval_id: 3, title: "Pilotes", machine_id: "worker-1", cwd: "/opt", prompt: "Installe" });
   const { rerender } = render(<Thread events={[request]} machineName="main" color="red" running={false} onDecide={onDecide} />);
   await userEvent.click(screen.getByRole("button", { name: "Lancer" }));
-  expect(onDecide).toHaveBeenCalledWith(3, "approved");
+  expect(onDecide).toHaveBeenCalledWith(3, "approved", undefined);
   rerender(
     <Thread
       events={[request, ev(2, "launch_decision", { approval_id: 3, decision: "approved", session_id: "sub" })]}
@@ -111,7 +111,7 @@ test("une demande d'accord d'outil : Autoriser envoie la réponse, puis la carte
   const card = screen.getByRole("group", { name: "Demande d'accord : installation ou mise à jour de paquets" });
   expect(card).toHaveTextContent("dnf install -y htop");
   await userEvent.click(screen.getByRole("button", { name: "Autoriser" }));
-  expect(onDecide).toHaveBeenCalledWith(9, "approved");
+  expect(onDecide).toHaveBeenCalledWith(9, "approved", undefined);
   expect(screen.getByRole("button", { name: "Refuser" })).toBeDisabled();
 
   rerender(
@@ -149,4 +149,32 @@ test("une erreur de réponse s'affiche et rend les boutons", async () => {
   await userEvent.click(screen.getByRole("button", { name: "Refuser" }));
   expect(await screen.findByText("cette demande n'attend plus")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Autoriser" })).toBeEnabled();
+});
+
+test("la carte de lancement montre le modèle choisi par Claude, qu'on peut changer avant de lancer", async () => {
+  const onDecide = vi.fn().mockResolvedValue(undefined);
+  const request = ev(1, "launch_request", {
+    approval_id: 4,
+    title: "RAID",
+    machine_id: "worker-1",
+    cwd: "~",
+    prompt: "Lis /proc/mdstat",
+    model: "claude-haiku-5-5",
+    effort: "low",
+  });
+  const { rerender } = render(<Thread events={[request]} machineName="main" color="red" running={false} onDecide={onDecide} />);
+  expect(screen.getByLabelText("Modèle")).toHaveValue("claude-haiku-5-5");
+  expect(screen.getByText("choisi par Claude pour cette tâche")).toBeInTheDocument();
+  await userEvent.selectOptions(screen.getByLabelText("Modèle"), "Sonnet 5.5");
+  await userEvent.click(screen.getByRole("button", { name: "Lancer" }));
+  expect(onDecide).toHaveBeenCalledWith(4, "approved", { model: "claude-sonnet-5-5", effort: "low" });
+  rerender(
+    <Thread
+      events={[request, ev(2, "launch_decision", { approval_id: 4, decision: "approved", session_id: "sub" })]}
+      machineName="main"
+      color="red"
+      running={false}
+    />,
+  );
+  expect(screen.getByText("Haiku 5.5 · effort faible")).toBeInTheDocument(); // sans la session sous la main : la proposition
 });

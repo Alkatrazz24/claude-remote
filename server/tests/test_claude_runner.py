@@ -282,7 +282,7 @@ async def test_tool_handlers_call_the_orchestrator() -> None:
     tools = {t.name: t for t in runner.sdk_tools(principal)}
     out = await tools["start_subsession"].handler({"machine_id": "worker-1", "prompt": "p", "title": "t"})
     assert out == {"content": [{"type": "text", "text": "proposé"}]}
-    assert orch.calls == [("propose", ("s1", "worker-1", "/root", "p", "t"))]
+    assert orch.calls == [("propose", ("s1", "worker-1", "/root", "p", "t", None, None))]
     assert (await tools["list_sessions"].handler({}))["content"][0]["text"] == "aucune"
 
     sub = TurnRequest(session().model_copy(update={"kind": SessionKind.SUB}), "x", None, False, orch)

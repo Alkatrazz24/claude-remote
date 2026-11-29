@@ -73,7 +73,11 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
     START_SUBSESSION: (
         "Propose à l'utilisateur de lancer une sous-session Claude Code sur une machine du cluster, avec une consigne "
         "courte. Rien n'est lancé sans son accord. Le résultat de la sous-session te sera transmis plus tard "
-        "dans cette conversation : termine ton tour après l'appel.",
+        "dans cette conversation : termine ton tour après l'appel. Choisis le modèle et l'effort qui suffisent "
+        "à la tâche, pour ménager les tokens de l'utilisateur : claude-haiku-5-5 et effort low pour lire, "
+        "surveiller ou vérifier un état (RAID, disques, services) ; claude-sonnet-5-5 et effort medium pour des "
+        "modifications courantes ; claude-opus-5-5 et effort high seulement pour un diagnostic difficile ou une "
+        "opération délicate. L'utilisateur voit ton choix et peut le changer.",
         {
             "type": "object",
             "properties": {
@@ -81,6 +85,16 @@ TOOL_SPECS: dict[str, tuple[str, dict[str, Any]]] = {
                 "prompt": {"type": "string", "description": "consigne autonome pour la sous-session"},
                 "title": {"type": "string", "description": "titre court"},
                 "cwd": {"type": "string", "description": "dossier de travail (facultatif)"},
+                "model": {
+                    "type": "string",
+                    "enum": ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"],
+                    "description": "modèle de la sous-session (facultatif : sinon celui de cette session)",
+                },
+                "effort": {
+                    "type": "string",
+                    "enum": ["low", "medium", "high", "xhigh", "max"],
+                    "description": "effort de la sous-session (facultatif)",
+                },
             },
             "required": ["machine_id", "prompt", "title"],
         },

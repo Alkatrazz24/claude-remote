@@ -562,6 +562,7 @@ class SessionNode(Session):
     skills: list[str] = Field(default_factory=list)
     outils: int = 0
     en_attente: int = 0
+    tokens: int = 0  # consommés par cette session seule (entrée, cache, sortie), depuis le début
 
 
 class ApprovalDecision(StrEnum):
@@ -584,3 +585,5 @@ class Approval(BaseModel):
 
 class ApprovalAnswer(BaseModel):
     decision: ApprovalDecision
+    # Pour une sous-session : la personne peut changer le modèle et l'effort proposés avant de la lancer.
+    reglages: ReglagesUpdate | None = None

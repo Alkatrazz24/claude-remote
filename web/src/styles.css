@@ -493,3 +493,4 @@ details.doc summary { cursor: pointer }
   .sess .side { overflow-y: auto; min-height: 0 }
 }
 .msgs .en-bas { position: sticky; bottom: 8px; align-self: center; margin-top: auto; z-index: 3; box-shadow: var(--shadow-2); border-radius: 999px }
+.chip.modele { font-size: .7rem; padding: 0 6px; color: var(--muted) }

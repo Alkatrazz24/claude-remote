@@ -117,6 +117,8 @@ export interface SessionNode extends Session {
   outils: number;
   /** Demandes d'accord en attente. */
   en_attente: number;
+  /** Tokens consommés par cette session seule (entrée, cache, sortie) depuis le début. */
+  tokens?: number;
 }
 
 export type LiveMessage =

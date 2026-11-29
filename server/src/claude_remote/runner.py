@@ -29,7 +29,16 @@ class Orchestrator(Protocol):
     une sous-session peut renvoyer son résultat. Ces méthodes renvoient le texte que Claude
     reçoit comme résultat de l'outil. Jalon 5 : demander l'accord de l'utilisateur avant un outil."""
 
-    async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str: ...
+    async def propose_subsession(
+        self,
+        parent_id: str,
+        machine_id: str,
+        cwd: str,
+        prompt: str,
+        title: str,
+        model: str | None = None,
+        effort: str | None = None,
+    ) -> str: ...
 
     async def list_sessions(self) -> str: ...
 
@@ -68,6 +77,8 @@ async def call_tool(orch: Orchestrator, session: Session, name: str, args: dict[
             str(args.get("cwd") or session.cwd),
             str(args.get("prompt", "")),
             str(args.get("title", "")),
+            str(args.get("model") or "") or None,
+            str(args.get("effort") or "") or None,
         )
     if name == LIST_SESSIONS:
         return await orch.list_sessions()
@@ -281,7 +292,13 @@ def demo_runner(delay: float = 0.4) -> FakeRunner:
         "sous-session",
         say("Je propose une sous-session sur worker-1 pour ça."),
         use(
-            START_SUBSESSION, machine_id="worker-1", cwd="/opt", title="Préparer worker-1", prompt="Vérifie le système."
+            START_SUBSESSION,
+            machine_id="worker-1",
+            cwd="/opt",
+            title="Préparer worker-1",
+            prompt="Vérifie le système.",
+            model="claude-haiku-5-5",  # une simple vérification : le modèle le plus léger suffit
+            effort="low",
         ),
         say("Proposition envoyée : lance-la si tu es d'accord."),
     )
