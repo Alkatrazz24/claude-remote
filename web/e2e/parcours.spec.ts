@@ -223,7 +223,7 @@ test("la console : vue d'ensemble relevée, Ctrl K, sourdine et demandes à vali
   await expect(page.getByRole("dialog", { name: "Demandes à valider" })).toHaveCount(0);
 });
 
-test("la fiche d'une machine : relevé, historique, redémarrage confirmé puis suivi dans les tâches", async ({ page }) => {
+test("la fiche d'une machine : relevé, historique, redémarrage confirmé puis suivi dans les actions en bas", async ({ page }) => {
   await page.goto("/#/machine/worker-1");
   await expect(page.getByRole("heading", { name: "worker-1" })).toBeVisible();
   await expect(page.getByText(/Debian GNU\/Linux 12/)).toBeVisible();
@@ -231,7 +231,7 @@ test("la fiche d'une machine : relevé, historique, redémarrage confirmé puis 
   await page.getByRole("button", { name: "Redémarrer maintenant" }).click();
   await page.getByRole("button", { name: "Confirmer : redémarrer maintenant" }).click();
   await expect(page.getByRole("status")).toContainText("Redémarrer la machine : lancé");
-  const taches = page.getByRole("region", { name: "Tâches" });
+  const taches = page.getByRole("region", { name: "Actions" });
   await expect(taches.getByRole("cell", { name: "Redémarrer la machine" })).toBeVisible();
   await expect(taches.locator(".pill").first()).toHaveText("fait");
 });
@@ -316,4 +316,20 @@ test("la fiche d'un nœud : onglet Graphe et documentation, sans métriques", as
   await expect(page.getByRole("heading", { name: "Historique" })).toHaveCount(0);
   await page.getByRole("link", { name: "cluster-a" }).first().click();
   await expect(page.getByRole("link", { name: "Graphe et documentation" })).toHaveAttribute("aria-current", "page");
+});
+
+test("les tâches d'un environnement : une répétitive avec un petit modèle, lancée en session, dans l'arbre du cluster", async ({ page }) => {
+  await page.goto("/#/env/cluster-a/taches");
+  await page.getByRole("button", { name: "Nouvelle tâche" }).click();
+  await page.getByLabel("Titre").fill("Surveiller le RAID");
+  await page.getByLabel("Consigne pour Claude").fill("cat /proc/mdstat");
+  await page.getByLabel("Machine").selectOption("gpu-1");
+  await page.locator("#t-cat").selectOption("repetitive");
+  await expect(page.getByLabel("Modèle et effort")).toHaveValue("claude-haiku-5-5");
+  await page.getByRole("button", { name: "Créer et lancer" }).click();
+  const rep = page.getByRole("region", { name: "Répétitives" });
+  await expect(rep.getByText("Surveiller le RAID")).toBeVisible();
+  await expect(rep.getByText("toutes les heures")).toBeVisible();
+  await page.getByRole("navigation", { name: "Environnement" }).getByRole("link", { name: "Arbre des sessions" }).click();
+  await expect(page.getByRole("button", { name: /Tâche · Surveiller le RAID/ })).toBeVisible();
 });

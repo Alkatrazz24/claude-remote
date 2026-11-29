@@ -60,5 +60,5 @@ test("fiche machine : redémarrer demande un second clic, puis l'action part", a
   expect(reboot).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Confirmer : redémarrer maintenant" }));
   expect(reboot).toHaveBeenCalledWith("gpu-1");
-  expect(within(screen.getByRole("status")).getByText(/lancé, suivi dans les tâches/)).toBeInTheDocument();
+  expect(within(screen.getByRole("status")).getByText(/lancé, suivi dans les actions en bas/)).toBeInTheDocument();
 });

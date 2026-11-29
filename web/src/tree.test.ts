@@ -1,5 +1,6 @@
 import { session } from "./fixtures";
-import { lanePath, layoutTree, treeOrder } from "./tree";
+import { envDeSession, lanePath, layoutTree, treeOrder } from "./tree";
+import type { Machine } from "./types";
 
 const t = (m: number) => `2026-11-27T10:${String(m).padStart(2, "0")}:00+00:00`;
 
@@ -54,4 +55,16 @@ test("un arbre vide ne casse rien", () => {
   const l = layoutTree([]);
   expect(l.lanes).toEqual([]);
   expect(l.height).toBe(0);
+});
+
+test("une session appartient à l'environnement de sa machine, ou de celle où tourne Claude", () => {
+  const ms = [
+    { id: "poste", name: "poste", role: "contact" },
+    { id: "a", name: "a", role: "relay", kind: "serveur" },
+    { id: "n", name: "n", role: "relay", kind: "noeud", parent_id: "a" },
+  ] as Machine[];
+  expect(envDeSession(session({ id: "1", machine_id: "n" }), ms)).toBe("a");
+  expect(envDeSession(session({ id: "2", machine_id: "a" }), ms)).toBe("a");
+  expect(envDeSession(session({ id: "3", machine_id: "poste" }), ms)).toBeNull();
+  expect(envDeSession(session({ id: "4", machine_id: "effacée", runs_on: "a" }), ms)).toBe("a");
 });

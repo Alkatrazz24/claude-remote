@@ -1,4 +1,4 @@
-import { ACTIVE, type Session } from "./types";
+import { ACTIVE, type Machine, type Session } from "./types";
 
 /** Sessions dans l'ordre de l'arbre (parcours en profondeur), avec leur profondeur. */
 export function treeOrder(sessions: Session[]): { session: Session; depth: number }[] {
@@ -85,4 +85,15 @@ export function lanePath(l: Lane): string {
   if (l.parentRow == null) return `M${l.x0} ${y} L${l.x1} ${y}`;
   const py = rowY(l.parentRow);
   return `M${l.x0} ${py} C${l.x0 + 26} ${py} ${l.x0 + 6} ${y} ${l.x0 + BRANCH} ${y} L${l.x1} ${y}`;
+}
+
+/** L'environnement d'une session : celui de la machine visée, ou à défaut de la machine où tourne Claude ;
+ * null hors de tout environnement (le nœud de contact, un relais sans serveur). */
+export function envDeSession(s: Session, machines: Machine[]): string | null {
+  for (const id of [s.machine_id, s.runs_on]) {
+    const m = id ? machines.find((x) => x.id === id) : undefined;
+    if (m?.kind === "serveur") return m.id;
+    if (m?.kind === "noeud" && m.parent_id) return m.parent_id;
+  }
+  return null;
 }

@@ -116,6 +116,10 @@ from .models import (
     SessionNode,
     SessionStatus,
     Sourdine,
+    Tache,
+    TacheCreate,
+    TacheUpdate,
+    TacheVue,
     Variante,
     VarianteDemande,
     VarianteTexte,
@@ -133,6 +137,7 @@ from .systeme import (
     script_redemarrage,
     script_service,
 )
+from .taches import Planificateur
 
 # Au-delà, une installation lancée depuis l'interface est arrêtée (secondes).
 DUREE_INSTALLATION = 30 * 60.0
@@ -148,26 +153,31 @@ def create_app(
     acces: Acces | None = None,
     supervision: Supervision | None = None,
     surveiller: float | None = None,
+    planifier: float | None = 30,
 ) -> FastAPI:
     """`token` : mot de passe local de l'interface. Vide = pas d'authentification
     (uniquement pour le développement ; le service installé en définit toujours un).
     `web_dir` : l'interface construite (`web/dist`), servie à la racine si elle existe.
     `acces` : la commande ssh et la clé de l'app, pour poser la clé et verifier les machines.
     `supervision` : qui lit l'état des machines et lance les actions (par défaut : par SSH avec `acces`).
-    `surveiller` : intervalle en secondes de la relève de toutes les machines ; None = pas de relève."""
+    `surveiller` : intervalle en secondes de la relève de toutes les machines ; None = pas de relève.
+    `planifier` : intervalle en secondes du planificateur des tâches répétitives ; None = pas de planificateur."""
 
     store = manager.store
     if supervision is None and acces is not None:
         supervision = Supervision(store, executeur_ssh(store, acces.cle, acces.known_hosts), manager.bus.publish)
+    planificateur = Planificateur(store, manager)
 
     @contextlib.asynccontextmanager
     async def cycle(_: FastAPI) -> AsyncIterator[None]:
-        releve = None
+        boucles = []
         if supervision is not None and surveiller:
-            releve = asyncio.create_task(supervision.boucle(surveiller))
+            boucles.append(asyncio.create_task(supervision.boucle(surveiller)))
+        if planifier:
+            boucles.append(asyncio.create_task(planificateur.boucle(planifier)))
         yield
-        if releve is not None:
-            releve.cancel()
+        for b in boucles:
+            b.cancel()
 
     app = FastAPI(title="claude-remote", version=__version__, lifespan=cycle)
     semer_selection(store)  # les skills choisies par claude-remote, dans le catalogue dès le départ
@@ -770,6 +780,28 @@ def create_app(
             raise HTTPException(409, "l'équipe Claude vit sur un serveur")
         connus = {(m.serveur_id, m.domaine): m for m in store.membres()}
         return serveur, connus.get((serveur_id, domaine)) or membre_defaut(serveur_id, domaine)
+
+    # --- tâches d'un environnement : maintenant, répétitives, en attente… -------------------
+    @app.get("/api/env/{serveur_id}/taches", dependencies=api)
+    async def get_taches(serveur_id: str) -> list[TacheVue]:
+        return planificateur.vues(serveur_id)
+
+    @app.post("/api/env/{serveur_id}/taches", status_code=201, dependencies=api)
+    async def post_tache(serveur_id: str, data: TacheCreate) -> Tache:
+        """Crée la tâche ; « maintenant » et « repetitive » partent tout de suite."""
+        return await planificateur.creer(serveur_id, data)
+
+    @app.patch("/api/taches/{tache_id}", dependencies=api)
+    async def patch_tache(tache_id: str, data: TacheUpdate) -> Tache:
+        return planificateur.modifier(tache_id, data)
+
+    @app.delete("/api/taches/{tache_id}", status_code=204, dependencies=api)
+    async def delete_tache(tache_id: str) -> None:
+        planificateur.supprimer(tache_id)
+
+    @app.post("/api/taches/{tache_id}/lancer", status_code=201, dependencies=api)
+    async def lancer_tache(tache_id: str) -> Session:
+        return await planificateur.lancer(tache_id)
 
     @app.get("/api/equipe", dependencies=api)
     async def get_equipe() -> list[MembreEquipe]:

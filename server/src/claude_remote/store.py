@@ -30,6 +30,7 @@ from .models import (
     Session,
     SessionKind,
     SessionStatus,
+    Tache,
     Variante,
 )
 
@@ -148,6 +149,12 @@ CREATE TABLE IF NOT EXISTS equipe (
     data TEXT NOT NULL,
     PRIMARY KEY (serveur_id, domaine)
 );
+-- Tâches d'un environnement (le serveur et ses nœuds) ; leurs exécutions sont des sessions (sessions.tache_id).
+CREATE TABLE IF NOT EXISTS taches (
+    id TEXT PRIMARY KEY,
+    serveur_id TEXT NOT NULL,
+    data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sourdines (
     id TEXT PRIMARY KEY,
     jusqu_a TEXT NOT NULL
@@ -174,6 +181,8 @@ class Store:
             self._db.execute("ALTER TABLE sessions ADD COLUMN runs_on TEXT")
         if "reglages" not in cols:  # base créée avant les réglages de session
             self._db.execute("ALTER TABLE sessions ADD COLUMN reglages TEXT")
+        if "tache_id" not in cols:  # base créée avant les tâches d'environnement
+            self._db.execute("ALTER TABLE sessions ADD COLUMN tache_id TEXT")
         cols = {r["name"] for r in self._db.execute("PRAGMA table_info(approvals)")}
         for col in ("kind TEXT NOT NULL DEFAULT 'tool'", "created_session_id TEXT"):  # jalon 4
             if col.split()[0] not in cols:
@@ -330,8 +339,8 @@ class Store:
         with self._lock, self._db:
             self._db.execute(
                 "INSERT INTO sessions (id, title, kind, machine_id, parent_id, cwd, permission_mode, status,"
-                " fork_point, sdk_session_id, runs_on, reglages, created_at, updated_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " fork_point, sdk_session_id, runs_on, reglages, tache_id, created_at, updated_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     s.id,
                     s.title,
@@ -345,6 +354,7 @@ class Store:
                     s.sdk_session_id,
                     s.runs_on,
                     s.reglages.model_dump_json(),
+                    s.tache_id,
                     s.created_at,
                     s.updated_at or s.created_at,
                 ),
@@ -386,6 +396,33 @@ class Store:
         if s is None:
             raise KeyError(session_id)
         return s
+
+    # --- tâches d'environnement ----------------------------------------------------------
+    def taches(self, serveur_id: str | None = None) -> list[Tache]:
+        filtre = " WHERE serveur_id = ?" if serveur_id is not None else ""
+        args = (serveur_id,) if serveur_id is not None else ()
+        rows = self._db.execute(f"SELECT data FROM taches{filtre} ORDER BY rowid", args).fetchall()
+        return [Tache.model_validate_json(r["data"]) for r in rows]
+
+    def get_tache(self, tache_id: str) -> Tache | None:
+        row = self._db.execute("SELECT data FROM taches WHERE id = ?", (tache_id,)).fetchone()
+        return Tache.model_validate_json(row["data"]) if row else None
+
+    def put_tache(self, t: Tache) -> Tache:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO taches (id, serveur_id, data) VALUES (?, ?, ?)"
+                " ON CONFLICT (id) DO UPDATE SET serveur_id = excluded.serveur_id, data = excluded.data",
+                (t.id, t.serveur_id, t.model_dump_json()),
+            )
+        return t
+
+    def delete_tache(self, tache_id: str) -> bool:
+        """Supprime la tâche ; ses exécutions passées restent dans l'arbre des sessions."""
+        with self._lock, self._db:
+            n = self._db.execute("DELETE FROM taches WHERE id = ?", (tache_id,)).rowcount
+            self._db.execute("UPDATE sessions SET tache_id = NULL WHERE tache_id = ?", (tache_id,))
+        return n > 0
 
     # --- événements -----------------------------------------------------------------
     def add_event(self, session_id: str, type_: EventType, payload: dict[str, Any]) -> Event:
@@ -614,6 +651,7 @@ def _session(r: sqlite3.Row) -> Session:
         sdk_session_id=r["sdk_session_id"],
         runs_on=r["runs_on"],
         reglages=Reglages.model_validate_json(r["reglages"]) if r["reglages"] else Reglages(),
+        tache_id=r["tache_id"],
         created_at=r["created_at"],
         updated_at=r["updated_at"] or r["created_at"],
     )

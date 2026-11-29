@@ -494,3 +494,4 @@ details.doc summary { cursor: pointer }
 }
 .msgs .en-bas { position: sticky; bottom: 8px; align-self: center; margin-top: auto; z-index: 3; box-shadow: var(--shadow-2); border-radius: 999px }
 .chip.modele { font-size: .7rem; padding: 0 6px; color: var(--muted) }
+.lien { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-decoration: underline }

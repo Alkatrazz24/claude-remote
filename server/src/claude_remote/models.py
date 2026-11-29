@@ -106,6 +106,7 @@ class Session(BaseModel):
     # Machine où tourne Claude, si ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH.
     runs_on: str | None = None
     reglages: Reglages = Field(default_factory=Reglages)
+    tache_id: str | None = None  # la tâche d'environnement dont cette session est une exécution
     created_at: str
     updated_at: str | None = None  # dernière activité (événement ou changement d'état)
 
@@ -587,3 +588,64 @@ class ApprovalAnswer(BaseModel):
     decision: ApprovalDecision
     # Pour une sous-session : la personne peut changer le modèle et l'effort proposés avant de la lancer.
     reglages: ReglagesUpdate | None = None
+
+
+# --- tâches d'un environnement ----------------------------------------------------------
+# Trois catégories ont un comportement : « maintenant » part à la création, « repetitive » repart toute seule à
+# intervalle régulier, « attente » se lance à la main. Toute autre catégorie (choisie par la personne) se lance
+# à la main, comme « attente ».
+MAINTENANT, REPETITIVE, ATTENTE = "maintenant", "repetitive", "attente"
+CATEGORIE = r"^[\w][\w '-]{0,39}$"
+INTERVALLE_MIN, INTERVALLE_MAX = 5, 7 * 24 * 60  # minutes
+
+
+class Tache(BaseModel):
+    """Une tâche d'un environnement : chaque exécution est une session à part, avec le modèle et l'effort choisis
+    pour elle (un petit modèle suffit souvent), et ses tokens comptés."""
+
+    id: str
+    serveur_id: str  # l'environnement : le serveur et ses nœuds
+    machine_id: str  # où elle s'exécute : le serveur ou l'un de ses nœuds
+    titre: str
+    consigne: str
+    categorie: str
+    intervalle_min: int | None = None  # tâche répétitive : toutes les N minutes
+    actif: bool = True  # une tâche répétitive en pause ne repart plus toute seule
+    model: str | None = None
+    effort: str | None = None
+    prochaine: str | None = None  # tâche répétitive : prochain départ prévu
+    creee_le: str
+
+
+class Execution(BaseModel):
+    session_id: str
+    status: SessionStatus
+    created_at: str
+    tokens: int = 0
+
+
+class TacheVue(Tache):
+    executions: list[Execution] = Field(default_factory=list)  # les plus récentes d'abord
+    tokens: int = 0  # toutes exécutions confondues
+
+
+class TacheCreate(BaseModel):
+    machine_id: str
+    titre: str = Field(min_length=1, max_length=120)
+    consigne: str = Field(min_length=1, max_length=20_000)
+    categorie: str = Field(default=ATTENTE, pattern=CATEGORIE)
+    intervalle_min: int | None = Field(default=None, ge=INTERVALLE_MIN, le=INTERVALLE_MAX)
+    model: str | None = Field(default=None, pattern=MODELE)
+    effort: str | None = Field(default=None, pattern=EFFORT)
+
+
+class TacheUpdate(BaseModel):
+    """Un champ absent ne change pas."""
+
+    titre: str | None = Field(default=None, min_length=1, max_length=120)
+    consigne: str | None = Field(default=None, min_length=1, max_length=20_000)
+    categorie: str | None = Field(default=None, pattern=CATEGORIE)
+    intervalle_min: int | None = Field(default=None, ge=INTERVALLE_MIN, le=INTERVALLE_MAX)
+    actif: bool | None = None
+    model: str | None = Field(default=None, pattern=MODELE)
+    effort: str | None = Field(default=None, pattern=EFFORT)

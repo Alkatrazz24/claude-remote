@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { api } from "../api";
 import { KIND, hhmm, machineColor, nomModele } from "../labels";
-import { ROW, lanePath, layoutTree, rowY } from "../tree";
+import { ROW, envDeSession, lanePath, layoutTree, rowY } from "../tree";
 import type { Machine, Session } from "../types";
 import { Activite } from "./Activite";
 import { MachineTag, Pill, useToast } from "./bits";
@@ -207,9 +207,60 @@ function Detail({
   );
 }
 
-export function TreeView({ sessions, machines, onCreated, onDeleted = () => undefined, reducedMotion }: Props) {
+/** L'arbre, sa légende et le détail de la session choisie : la page « Arbre des sessions » et l'onglet « Sessions »
+ * d'un environnement. */
+export function ArbreSessions({ sessions, machines, onCreated, onDeleted = () => undefined, reducedMotion }: Props) {
   const [picked, setPicked] = useState<string | null>(null);
   const selected = sessions.find((s) => s.id === picked) ?? sessions[0];
+  if (sessions.length === 0)
+    return (
+      <p className="empty">
+        Pas encore de session ici. <a href="#/nouvelle">Démarre la première</a>.
+      </p>
+    );
+  const vues = new Set(sessions.flatMap((s) => [s.machine_id, s.runs_on]));
+  return (
+    <>
+      <TreeGraph sessions={sessions} machines={machines} selected={selected?.id ?? null} onSelect={setPicked} reducedMotion={reducedMotion} />
+      <div className="legend">
+        <span>
+          <svg width="30" height="8">
+            <line x1="0" y1="4" x2="30" y2="4" stroke="var(--muted)" strokeWidth="2" />
+          </svg>{" "}
+          session ou sous-session (contexte neuf)
+        </span>
+        <span>
+          <svg width="30" height="8">
+            <line x1="0" y1="4" x2="30" y2="4" stroke="var(--muted)" strokeWidth="2" strokeDasharray="5 4" />
+          </svg>{" "}
+          fork (historique copié)
+        </span>
+        {machines
+          .filter((m) => vues.has(m.id))
+          .map((m) => (
+            <MachineTag key={m.id} name={m.name} color={machineColor(machines, m.id)} />
+          ))}
+      </div>
+      {selected && <Detail s={selected} sessions={sessions} machines={machines} onCreated={onCreated} onDeleted={onDeleted} />}
+      <Nettoyer sessions={sessions} onDeleted={onDeleted} />
+    </>
+  );
+}
+
+const HORS = "hors";
+
+/** Toutes les sessions, ou celles d'un environnement (un serveur et ses nœuds). */
+export function TreeView(props: Props) {
+  const { sessions, machines } = props;
+  const [env, setEnv] = useState<string | null>(null);
+  const serveurs = machines.filter((m) => m.kind === "serveur");
+  const parEnv = useMemo(() => new Map(sessions.map((s) => [s.id, envDeSession(s, machines) ?? HORS])), [sessions, machines]);
+  const vues = env ? sessions.filter((s) => parEnv.get(s.id) === env) : sessions;
+  const filtre = (id: string | null, label: string) => (
+    <button key={id ?? "tous"} type="button" className="fchip" aria-pressed={env === id} onClick={() => setEnv(id)}>
+      {label} <small>{id ? sessions.filter((s) => parEnv.get(s.id) === id).length : sessions.length}</small>
+    </button>
+  );
   return (
     <>
       <div className="head">
@@ -219,34 +270,14 @@ export function TreeView({ sessions, machines, onCreated, onDeleted = () => unde
         </div>
       </div>
       <div className="pad">
-        {sessions.length === 0 ? (
-          <p className="empty">
-            Pas encore de session. <a href="#/nouvelle">Démarre la première</a>.
-          </p>
-        ) : (
-          <>
-            <TreeGraph sessions={sessions} machines={machines} selected={selected?.id ?? null} onSelect={setPicked} reducedMotion={reducedMotion} />
-            <div className="legend">
-              <span>
-                <svg width="30" height="8">
-                  <line x1="0" y1="4" x2="30" y2="4" stroke="var(--muted)" strokeWidth="2" />
-                </svg>{" "}
-                session ou sous-session (contexte neuf)
-              </span>
-              <span>
-                <svg width="30" height="8">
-                  <line x1="0" y1="4" x2="30" y2="4" stroke="var(--muted)" strokeWidth="2" strokeDasharray="5 4" />
-                </svg>{" "}
-                fork (historique copié)
-              </span>
-              {machines.map((m) => (
-                <MachineTag key={m.id} name={m.name} color={machineColor(machines, m.id)} />
-              ))}
-            </div>
-            {selected && <Detail s={selected} sessions={sessions} machines={machines} onCreated={onCreated} onDeleted={onDeleted} />}
-            <Nettoyer sessions={sessions} onDeleted={onDeleted} />
-          </>
+        {serveurs.length > 0 && sessions.length > 0 && (
+          <div className="row small" role="group" aria-label="Environnement">
+            {filtre(null, "Tous")}
+            {serveurs.map((m) => filtre(m.id, m.name))}
+            {filtre(HORS, "Hors environnement")}
+          </div>
         )}
+        <ArbreSessions {...props} sessions={vues} />
       </div>
     </>
   );

@@ -39,7 +39,7 @@ test("les tâches : compteurs, puis la sortie d'une action au clic", async () =>
   render(<Taches journal={[entree(2, "en_cours"), entree(1, "erreur")]} machines={[gpu]} />);
   expect(screen.getByText("1 en cours")).toBeInTheDocument();
   expect(screen.getByText("1 en échec")).toBeInTheDocument();
-  await userEvent.click(screen.getByRole("button", { name: /Tâches/ }));
+  await userEvent.click(screen.getByRole("button", { name: /Actions/ }));
   await userEvent.click(screen.getByText("action 1"));
   expect(screen.getByText("sortie")).toBeInTheDocument();
 });

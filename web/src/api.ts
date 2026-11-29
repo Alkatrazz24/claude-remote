@@ -30,6 +30,9 @@ import type {
   SessionCreate,
   SessionEvent,
   SessionNode,
+  Tache,
+  TacheCreate,
+  TacheVue,
 } from "./types";
 
 /** Préfixe des appels. Servie par le mode client (`/s/<serveur>/`), l'interface parle à ce serveur-là ;
@@ -192,6 +195,12 @@ export const api = {
   misesAJour: (id: string, securiteSeulement: boolean) =>
     call<EntreeJournal>("POST", `/api/machines/${id}/mises-a-jour`, { securite_seulement: securiteSeulement }),
   // Équipe Claude : sessions dédiées par domaine ; clôture et review ponytail d'une session.
+  taches: (serveur: string) => call<TacheVue[]>("GET", `/api/env/${serveur}/taches`),
+  creerTache: (serveur: string, data: TacheCreate) => call<Tache>("POST", `/api/env/${serveur}/taches`, data),
+  modifierTache: (id: string, data: Partial<Omit<Tache, "id" | "serveur_id" | "machine_id" | "prochaine" | "creee_le">>) =>
+    call<Tache>("PATCH", `/api/taches/${id}`, data),
+  supprimerTache: (id: string) => call<void>("DELETE", `/api/taches/${id}`),
+  lancerTache: (id: string) => call<Session>("POST", `/api/taches/${id}/lancer`),
   equipe: () => call<MembreEquipe[]>("GET", "/api/equipe"),
   saveMembre: (serveur: string, domaine: Domaine, data: Partial<Pick<MembreEquipe, "skills" | "contexte" | "memoire">>) =>
     call<MembreEquipe>("PUT", `/api/equipe/${serveur}/${domaine}`, data),
