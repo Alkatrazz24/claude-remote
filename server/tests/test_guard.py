@@ -137,3 +137,34 @@ def test_dossier_de_travail_tilde(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_outil_inconnu_demande() -> None:
     assert classify("WebFetch", {"url": "https://example.org"}).decision == "ask"
     assert classify("mcp__autre__outil", {}).decision == "ask"
+
+
+def test_cles_ssh_lues_sans_leur_contenu() -> None:
+    """Le diagnostic de sécurité lit type, empreinte et droits des clés ; jamais le contenu d'une clé privée."""
+    for cmd in (
+        "ssh-keygen -l -f ~/.ssh/id_ed25519",
+        "ssh-keygen -lf ~/.ssh/authorized_keys",
+        "ssh-keygen -y -P '' -f ~/.ssh/id_rsa >/dev/null 2>&1 && echo sans || echo protégée",
+        "stat -c '%a %n' ~/.ssh/id_ed25519",
+        "ls -la ~/.ssh",
+        "cat ~/.ssh/id_ed25519.pub",
+        "ssh-add -l",
+        "sshd -T",
+        "last -n 10",
+    ):
+        assert classify_command(cmd).decision == "allow", cmd
+    assert classify_command("file ~/.ssh/*").decision == "allow"  # « OpenSSH private key » : le type, pas le contenu
+    for cmd in ("cat ~/.ssh/id_ed25519", "sudo head /etc/ssh/ssh_host_ed25519_key", "base64 serveur.key",
+                "cat ~/.ssh/id_*", "grep . ~/.ssh/*"):  # fmt: skip
+        v = classify_command(cmd)
+        assert v.decision == "ask" and "clé privée" in v.reason, cmd
+    v = classify("Read", {"file_path": "/home/a/.ssh/id_rsa"})
+    assert v.decision == "ask" and "clé privée" in v.reason
+    assert classify("Read", {"file_path": "/home/a/.ssh/id_rsa.pub"}).decision == "allow"
+    assert classify("Grep", {"pattern": ".", "path": "/home/a/.ssh"}).decision == "ask"
+    assert classify("Grep", {"pattern": ".", "path": "/home/a/projets"}).decision == "allow"
+    # créer, changer la phrase de passe ou retirer un hôte : accord, avec la bonne raison (la casse compte : -p ≠ -P)
+    for cmd in ("ssh-keygen -t ed25519 -f ~/.ssh/nouvelle", "ssh-keygen -p -f ~/.ssh/id_rsa", "ssh-keygen -y -p -f k",
+                "ssh-keygen -R hote", "ssh-add ~/.ssh/id_rsa", "sshd"):  # fmt: skip
+        assert classify_command(cmd).decision == "ask", cmd
+    assert "clés SSH" in classify_command("ssh-keygen -p -f ~/.ssh/id_rsa").reason

@@ -8,7 +8,7 @@ const NOM = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 /** Les machines jointes par SSH (pas le poste) : celles où l'on pose ou retire des clés. */
 export const joignables = (machines: Machine[]) => machines.filter((m) => m.role !== "contact" && m.ssh_target);
 
-/** « Clés SSH » : la clé de l'app, une banque de clés publiques, et les clés présentes sur chaque machine. */
+/** « Clés SSH » (dans Paramètres › Sécurité) : la clé de l'app, une banque de clés publiques, et les clés présentes sur chaque machine. */
 export function ClesView({ machines }: { machines: Machine[] }) {
   const toast = useToast();
   const [cles, setCles] = useState<Cles | null>(null);
@@ -21,16 +21,11 @@ export function ClesView({ machines }: { machines: Machine[] }) {
   }, [version]);
 
   return (
-    <div className="pad">
-      <div className="head">
-        <div>
-          <h1>Clés SSH</h1>
-          <p>
-            La clé avec laquelle l'app joint tes machines, et les clés publiques que tu veux y installer (la tienne, celle
-            d'un collègue…). Seules les parties publiques sont gardées.
-          </p>
-        </div>
-      </div>
+    <>
+      <p className="note">
+        La clé avec laquelle l'app joint tes machines, et les clés publiques que tu veux y installer (la tienne, celle d'un
+        collègue…). Seules les parties publiques sont gardées.
+      </p>
       {erreur && <p className="formerr">{erreur}</p>}
       {cles && (
         <>
@@ -52,7 +47,7 @@ export function ClesView({ machines }: { machines: Machine[] }) {
           <ParMachine machines={machines} cles={cles} />
         </>
       )}
-    </div>
+    </>
   );
 }
 

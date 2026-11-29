@@ -308,6 +308,31 @@ class MembreOuvrir(BaseModel):
     message: str | None = Field(default=None, max_length=20_000)
 
 
+VERIFICATION = r"^(secrets|permissions|ports|cles-ssh|comptes|mises-a-jour|protection|claude-remote)$"
+
+
+class DiagnosticSecurite(BaseModel):
+    """Lancer le diagnostic de sécurité d'une machine : les vérifications choisies et une demande en plus."""
+
+    machine_id: str
+    verifications: list[Annotated[str, Field(pattern=VERIFICATION)]] = Field(min_length=1, max_length=8)
+    message: str | None = Field(default=None, max_length=4000)
+
+
+class VerificationSecurite(BaseModel):
+    id: str
+    titre: str
+    detail: str
+
+
+class Securite(BaseModel):
+    """Ce que propose la rubrique Sécurité : les vérifications, l'agent et les skills qui les portent."""
+
+    verifications: list[VerificationSecurite]
+    agent: str
+    skills: list[str]
+
+
 class Cloture(BaseModel):
     """Clore une session : son compte rendu, et ce que deviennent ses sous-sessions encore ouvertes."""
 

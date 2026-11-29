@@ -3,12 +3,12 @@ import { api, getToken, setToken } from "./api";
 import { ToastProvider } from "./components/bits";
 import { Login } from "./components/Login";
 import { AppSession } from "./components/AppSession";
-import { ClesView } from "./components/ClesView";
 import { CatalogueView, type CatalogueTab } from "./components/CatalogueView";
 import { EnvView, type EnvTab } from "./components/EnvView";
 import { AValider, Palette, Taches, TopBar, useAccords } from "./components/Console";
 import { AlertesView, Ensemble, JournalView } from "./components/Ensemble";
 import { MachineView } from "./components/MachineView";
+import { SecuriteView, type SecuriteTab } from "./components/SecuriteView";
 import { MachinesView } from "./components/MachinesView";
 import { NewSession, openPrincipal } from "./components/NewSession";
 import { SessionView } from "./components/SessionView";
@@ -96,8 +96,8 @@ export function App() {
   if (auth !== "ok") return <Login failed={auth === "failed"} onDone={() => setAuth("ok")} />;
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
-  let screen = route;
-  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  let screen = route === "cles" ? "parametres/securite/cles" : route; // l'ancienne adresse des clés SSH
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|parametres\/securite(\/(diagnostic|cles))?|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -176,7 +176,15 @@ export function App() {
     body = <AlertesView machines={state.machines} alertes={state.alertes} onCreated={onCreated} onAlertes={refreshAlertes} />;
   else if (screen === "journal") body = <JournalView journal={state.journal} machines={state.machines} />;
   else if (screen === "claude-remote") body = <AppSession sessions={sessions} onCreated={onCreated} />;
-  else if (screen === "cles") body = <ClesView machines={state.machines} />;
+  else if (screen.startsWith("parametres/securite"))
+    body = (
+      <SecuriteView
+        machines={state.machines}
+        sessions={sessions}
+        tab={(screen.split("/")[2] as SecuriteTab | undefined) ?? "diagnostic"}
+        onCreated={onCreated}
+      />
+    );
   else if (screen === "arbre")
     body = <TreeView sessions={sessions} machines={state.machines} onCreated={onCreated} onDeleted={onDeleted} reducedMotion={reducedMotion} />;
   else if (screen.startsWith("terminal/")) {

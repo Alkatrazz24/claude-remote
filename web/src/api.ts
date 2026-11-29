@@ -24,6 +24,7 @@ import type {
   MachineCreate,
   Reglages,
   Services,
+  Securite,
   Session,
   SessionCreate,
   SessionEvent,
@@ -192,6 +193,10 @@ export const api = {
   clore: (id: string, data: { compte_rendu: string; enfants: "clore" | "rattacher"; memoire?: Domaine | null }) =>
     call<Session>("POST", `/api/sessions/${id}/clore`, data),
   review: (id: string) => call<Session>("POST", `/api/sessions/${id}/review`),
+  // Sécurité : diagnostic d'une machine par Claude, en lecture seule (toute modification demande l'accord).
+  securite: () => call<Securite>("GET", "/api/securite"),
+  diagnostic: (machineId: string, verifications: string[], message?: string) =>
+    call<Session>("POST", "/api/securite/diagnostic", { machine_id: machineId, verifications, ...(message ? { message } : {}) }),
   fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 

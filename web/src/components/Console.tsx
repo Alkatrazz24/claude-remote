@@ -39,6 +39,13 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
       if (onglet) out.push({ label: onglets[onglet] ?? onglet });
       return out;
     }
+    case "parametres":
+      return [
+        racine,
+        { label: "Paramètres" },
+        { label: "Sécurité", href: "#/parametres/securite" },
+        { label: onglet === "cles" ? "Clés SSH" : "Diagnostic" },
+      ];
     case "session": {
       const s = sessions.find((x) => x.id === id);
       const out: Miette[] = [racine];
@@ -58,7 +65,6 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
         nouvelle: "Nouvelle session",
         arbre: "Arbre des sessions",
         machines: "Machines",
-        cles: "Clés SSH",
         catalogue: "Plugins et skills",
         "claude-remote": "Claude Remote",
       };
@@ -119,7 +125,8 @@ export function choixPalette(machines: Machine[], sessions: Session[]): Choix[] 
     { id: "v-nouvelle", label: "Nouvelle session", aide: "action", href: "#/nouvelle" },
     { id: "v-machines", label: "Machines", aide: "vue", href: "#/machines" },
     { id: "v-arbre", label: "Arbre des sessions", aide: "vue", href: "#/arbre" },
-    { id: "v-cles", label: "Clés SSH", aide: "vue", href: "#/cles" },
+    { id: "v-securite", label: "Diagnostic de sécurité", aide: "paramètres", href: "#/parametres/securite" },
+    { id: "v-cles", label: "Clés SSH", aide: "paramètres", href: "#/parametres/securite/cles" },
     { id: "v-catalogue", label: "Plugins et skills", aide: "vue", href: "#/catalogue" },
   ];
   const mach = machines.flatMap((m): Choix[] => {

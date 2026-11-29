@@ -258,6 +258,7 @@ a.btn.primary { color: var(--panel) }
 .fichier { border-top: 1px solid var(--line); padding-top: 8px }
 .checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: .88rem }
 .checks li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.verifs li { flex-direction: column; align-items: flex-start; gap: 2px } .verifs .note { padding-left: 24px }
 .ok-line { margin: 0; color: var(--ok) }
 .btn.danger { border-color: var(--crit); color: var(--crit) }
 .envs a small { margin-left: auto; color: var(--muted); font-size: .74rem }

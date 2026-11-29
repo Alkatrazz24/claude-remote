@@ -218,6 +218,19 @@ test("review ponytail d'une session, une remarque à corriger, puis clôture ave
   await expect(page.locator(".head .pill")).toHaveText("terminée");
 });
 
+test("paramètres › sécurité : lancer le diagnostic du poste, puis retrouver les clés SSH", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("navigation", { name: "Paramètres" }).getByRole("link", { name: /Sécurité/ }).click();
+  await expect(page.getByRole("heading", { name: "Sécurité", exact: true })).toBeVisible();
+  await page.getByLabel(/Ports ouverts et services exposés/).uncheck();
+  await page.getByLabel("Précisions pour Claude").fill("Regarde surtout mes dépôts.");
+  await page.getByRole("button", { name: "Lancer le diagnostic" }).click();
+  await expect(page.getByRole("heading", { name: /^Diagnostic sécurité · / })).toBeVisible();
+  await expect(page.getByText(/Regarde surtout mes dépôts/).first()).toBeVisible();
+  await page.goto("/#/cles"); // l'ancienne adresse mène aux clés SSH, dans Sécurité
+  await expect(page.getByRole("heading", { name: "Clé de l'app" })).toBeVisible();
+});
+
 test("l'équipe Claude d'un cluster : ouvrir le Claude Réseau et lui poser une question", async ({ page }) => {
   await page.goto("/#/env/cluster-a");
   await expect(page.getByRole("heading", { name: "Équipe Claude" })).toBeVisible();

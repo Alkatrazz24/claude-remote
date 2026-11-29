@@ -65,6 +65,19 @@ DENY: list[tuple[str, str]] = [
 CREDENTIALS = re.compile(r"\.credentials\.json|\.claude\.json|(^|[\s'\"=:/~])\.claude(/|\s|$|['\"])")
 CREDENTIALS_REASON = "accès aux identifiants ou aux données de Claude Code"
 
+# Le contenu d'une clé privée partirait chez Anthropic avec la conversation : sa lecture demande l'accord.
+# Son type, sa taille et son empreinte se lisent sans elle (`ssh-keygen -l -f`), comme ses droits (`stat`, `ls`).
+CLE_PRIVEE = re.compile(
+    r"(^|[\s'\"=/\\])(id_(rsa|dsa|ecdsa|ed25519)(_sk)?|ssh_host_\w+_key|[\w.-]+\.(pem|key|ppk|p12|pfx))(?![\w.-])"
+    r"|\.ssh/[^\s'\"]*[*?\[]"  # un motif dans ~/.ssh (`cat ~/.ssh/*`, `id_*`) peut désigner une clé privée
+)
+CLE_PRIVEE_REASON = "lecture du contenu d'une clé privée (il serait envoyé à Claude)"
+# Commandes qui ne lisent pas le contenu du fichier qu'on leur donne.
+SANS_CONTENU = frozenset(
+    {"ls", "ll", "stat", "file", "test", "[", "du", "realpath", "readlink", "basename", "dirname", "tree", "find",
+     "ssh-keygen", "ssh-add", "echo", "printf"}
+)  # fmt: skip
+
 # --- à demander : la raison affichée sur la carte -----------------------------------
 ASK: list[tuple[str, str]] = [
     (
@@ -103,6 +116,7 @@ ASK: list[tuple[str, str]] = [
     (r"\bgit\s+(push|reset\s+--hard|clean|branch\s+-d|checkout|commit|merge|rebase)\b", "action Git"),
     (r"\bsed\b[^|;&]*\s-i", "modification de fichier en place"),
     (r"\b(curl|wget)\b", "requête réseau"),
+    (r"\bssh-(keygen|add|copy-id)\b", "création ou modification de clés SSH"),
     (r"\bssh\b", "commande sur une autre machine"),
 ]
 
@@ -116,6 +130,7 @@ READ_COMMANDS = frozenset(
         "ps", "pgrep", "top", "lscpu", "lsblk", "lsmem", "lspci", "lsusb", "lsof", "findmnt", "blkid",
         "dmesg", "journalctl", "ss", "netstat", "nproc", "env", "printenv", "getent", "timedatectl",
         "sensors", "nvidia-smi", "tree", "md5sum", "sha256sum", "sha1sum", "jq", "yq", "test", "[",
+        "who", "w", "last", "lastlog",
     }
 )  # fmt: skip
 
@@ -133,6 +148,9 @@ READ_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "mdadm": frozenset({"--detail", "-D", "--examine", "-E", "--query", "-Q"}),
     "smartctl": frozenset({"-a", "-H", "-i", "-x", "-A", "--all", "--health", "--info"}),
     "rpm": frozenset({"-q", "-qa", "-qi", "-ql", "-qf", "-qc", "-qd", "-qR"}),
+    "ssh-keygen": frozenset(),  # vérifié à part : -l, -y, -L ou -F seulement (empreinte, clé publique)
+    "ssh-add": frozenset({"-l", "-L"}),
+    "sshd": frozenset({"-t"}),  # la configuration effective
     "find": frozenset(),  # vérifié à part : ni -delete, ni -exec
     "sed": frozenset(),  # vérifié à part : sans -i ni commande d'écriture
 }  # fmt: skip
@@ -157,6 +175,10 @@ def classify(tool_name: str, tool_input: dict[str, Any], permission_mode: str = 
         return Verdict("deny", CREDENTIALS_REASON)
     if tool_name == "Bash":
         return classify_command(str(tool_input.get("command") or ""))
+    if tool_name in ("Read", "NotebookRead") and CLE_PRIVEE.search(str(tool_input.get("file_path") or "")):
+        return Verdict("ask", CLE_PRIVEE_REASON)
+    if tool_name == "Grep" and re.search(r"(^|/)\.ssh(/|$)", str(tool_input.get("path") or "")):
+        return Verdict("ask", CLE_PRIVEE_REASON)  # chercher dans ~/.ssh afficherait des lignes de clés privées
     if tool_name in READ_TOOLS:
         return ALLOW
     if tool_name in WRITE_TOOLS:
@@ -180,12 +202,32 @@ def classify_command(command: str) -> Verdict:
             return Verdict("deny", reason)
     if CREDENTIALS.search(cmd):
         return Verdict("deny", CREDENTIALS_REASON)
-    if _read_only(cmd):
+    if _lit_cle_privee(cmd):
+        return Verdict("ask", CLE_PRIVEE_REASON)
+    if _read_only(command.strip()):  # la casse compte pour certaines options (`ssh-keygen -P` / `-p`)
         return ALLOW
     for pattern, reason in ASK:
         if re.search(pattern, cmd):
             return Verdict("ask", reason)
     return Verdict("ask", "commande qui n'est pas en lecture seule")
+
+
+def _lit_cle_privee(cmd: str) -> bool:
+    """Un morceau de la commande lit-il une clé privée (`cat ~/.ssh/id_ed25519`, `base64 serveur.key`…) ?"""
+    for part in _SPLIT.split(_HARMLESS_REDIRECT.sub(" ", cmd)):
+        mots = part.split()
+        while mots and mots[0] in ("sudo", "time", "nice"):
+            mots = mots[1:]
+        if mots and mots[0].rsplit("/", 1)[-1] not in SANS_CONTENU and CLE_PRIVEE.search(" ".join(mots[1:])):
+            return True
+    return False
+
+
+def _ssh_keygen_lecture(args: list[str]) -> bool:
+    """`ssh-keygen` ne fait que lire avec -l (empreinte), -y (clé publique d'une clé privée), -L (certificat) ou
+    -F (recherche dans known_hosts), accompagnés de -f, -P, -E, -v. Tout le reste crée ou modifie une clé."""
+    lettres = "".join(a[1:] for a in args if a.startswith("-") and not a.startswith("--"))
+    return bool(lettres) and set(lettres) <= set("lyLFfPEv") and bool(set(lettres) & set("lyLF"))
 
 
 def _read_only(cmd: str) -> bool:
@@ -197,9 +239,10 @@ def _read_only(cmd: str) -> bool:
 
 def _read_only_part(part: str) -> bool:
     try:
-        words = shlex.split(part)
+        brut = shlex.split(part)
     except ValueError:
         return False
+    words = [w.lower() for w in brut]
     while words and re.fullmatch(r"[a-z_][a-z0-9_]*=\S*", words[0]):  # VAR=valeur devant la commande
         words = words[1:]
     if words and words[0] in ("sudo", "time", "nice", "timeout"):
@@ -213,6 +256,8 @@ def _read_only_part(part: str) -> bool:
         return not (name in ("env", "printenv") and args)  # `env cmd` lancerait cmd
     if name == "find":
         return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls") for a in args)
+    if name == "ssh-keygen":
+        return _ssh_keygen_lecture(brut[len(brut) - len(args) :])
     if name == "sed":
         return not any(a.startswith("-i") or a == "--in-place" for a in args) and not re.search(r"\bw\s", part)
     allowed = READ_SUBCOMMANDS.get(name)
