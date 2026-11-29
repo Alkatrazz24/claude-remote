@@ -213,7 +213,9 @@ export function Ensemble({
                     <tr key={m.id}>
                       <td>
                         <span className="sdot" style={{ background: COULEUR_SANTE[sa], display: "inline-block", marginRight: 6 }} />
-                        <b>{m.name}</b>
+                        <a href={`#/machine/${m.id}`}>
+                          <b>{m.name}</b>
+                        </a>
                         {e && !e.joignable && <small className="note"> · injoignable</small>}
                       </td>
                       <td>

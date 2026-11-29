@@ -27,7 +27,15 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
       return [racine, { label: "Journal des actions" }];
     case "env": {
       const out: Miette[] = [racine, { label: nom(id), href: `#/env/${id}` }];
-      if (onglet) out.push({ label: { services: "Services", machines: "Machines", atelier: "Atelier" }[onglet] ?? onglet });
+      const onglets: Record<string, string> = {
+        tableau: "Tableau de bord",
+        reseau: "Réseau",
+        logiciels: "Logiciels",
+        services: "Services",
+        machines: "Machines",
+        atelier: "Atelier",
+      };
+      if (onglet) out.push({ label: onglets[onglet] ?? onglet });
       return out;
     }
     case "session": {
@@ -38,7 +46,12 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
       return out;
     }
     case "terminal":
-      return [racine, { label: nom(id) }, { label: "Terminal" }];
+      return [racine, { label: nom(id), href: `#/machine/${id}` }, { label: "Terminal" }];
+    case "machine": {
+      const m = machines.find((x) => x.id === id);
+      const srv = machines.find((x) => x.id === (m?.kind === "serveur" ? m.id : m?.parent_id));
+      return [racine, ...(srv ? [{ label: srv.name, href: `#/env/${srv.id}` }] : []), { label: nom(id) }];
+    }
     default: {
       const vues: Record<string, string> = {
         nouvelle: "Nouvelle session",
@@ -111,7 +124,10 @@ export function choixPalette(machines: Machine[], sessions: Session[]): Choix[] 
   const mach = machines.flatMap((m): Choix[] => {
     const out: Choix[] = [];
     if (m.kind === "serveur") out.push({ id: `e-${m.id}`, label: m.name, aide: "cluster", href: `#/env/${m.id}` });
-    if (m.ssh_target) out.push({ id: `t-${m.id}`, label: `Terminal sur ${m.name}`, aide: "terminal", href: `#/terminal/${m.id}` });
+    if (m.ssh_target) {
+      out.push({ id: `m-${m.id}`, label: m.name, aide: "machine", href: `#/machine/${m.id}` });
+      out.push({ id: `t-${m.id}`, label: `Terminal sur ${m.name}`, aide: "terminal", href: `#/terminal/${m.id}` });
+    }
     return out;
   });
   const sess = sessions.map((s) => ({ id: `s-${s.id}`, label: s.title, aide: "session", href: `#/session/${s.id}` }));

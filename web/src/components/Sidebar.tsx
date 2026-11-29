@@ -71,7 +71,7 @@ export function Sidebar({ route, sessions, machines, live, fresh, waiting, etats
                   {noeuds.length > 0 && (
                     <div className="tree-l">
                       {noeuds.map((n) => (
-                        <a key={n.id} href={`#/env/${m.id}/machines`} className="noeud">
+                        <a key={n.id} href={`#/machine/${n.id}`} className="noeud" {...current(`machine/${n.id}`)}>
                           <span className="sdot" style={{ background: COULEUR_SANTE[sante(n.id, etats, alertes)] }} />
                           <span className="t">{n.name}</span>
                           {etats[n.id]?.systeme && etats[n.id]?.joignable && (
