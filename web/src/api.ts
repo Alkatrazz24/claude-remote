@@ -1,6 +1,10 @@
 import type {
+  Alerte,
   Approval,
   Atelier,
+  EntreeJournal,
+  EtatMachine,
+  Mesure,
   AtelierGenre,
   AgentCommun,
   Catalogue,
@@ -155,6 +159,28 @@ export const api = {
   inventaire: (id: string) => call<Inventaire>("GET", `/api/machines/${id}/inventaire`),
   installer: (genre: GenreCatalogue, nom: string, machines: string[], dossier: string | null) =>
     call<ResultatInstallation[]>("POST", "/api/catalogue/installer", { genre, nom, machines, dossier }),
+  // Supervision : état relevé des machines, historique, alertes, actions suivies dans le journal.
+  etats: () => call<EtatMachine[]>("GET", "/api/etats"),
+  systeme: (id: string) => call<EtatMachine>("GET", `/api/machines/${id}/systeme`),
+  mesures: (id: string, periode: "1h" | "24h" | "7j") => call<Mesure[]>("GET", `/api/machines/${id}/mesures?periode=${periode}`),
+  alertes: () => call<Alerte[]>("GET", "/api/alertes"),
+  sourdine: (id: string, heures: number) =>
+    call<void>("POST", `/api/alertes/${encodeURIComponent(id)}/sourdine`, { heures }),
+  leverSourdine: (id: string) => call<void>("DELETE", `/api/alertes/${encodeURIComponent(id)}/sourdine`),
+  journal: (machine?: string) => call<EntreeJournal[]>("GET", `/api/journal${machine ? `?machine=${machine}` : ""}`),
+  journaux: (id: string, unite?: string, lignes = 200) =>
+    call<{ sortie: string }>(
+      "GET",
+      `/api/machines/${id}/journaux?lignes=${lignes}${unite ? `&unite=${encodeURIComponent(unite)}` : ""}`,
+    ),
+  service: (id: string, nom: string, action: "restart" | "start" | "stop") =>
+    call<EntreeJournal>("POST", `/api/machines/${id}/services/${encodeURIComponent(nom)}/${action}`),
+  conteneur: (id: string, nom: string, action: "restart" | "start" | "stop") =>
+    call<EntreeJournal>("POST", `/api/machines/${id}/conteneurs/${encodeURIComponent(nom)}/${action}`),
+  redemarrer: (id: string, heure?: string) =>
+    call<EntreeJournal>("POST", `/api/machines/${id}/redemarrer${heure ? `?heure=${heure}` : ""}`),
+  misesAJour: (id: string, securiteSeulement: boolean) =>
+    call<EntreeJournal>("POST", `/api/machines/${id}/mises-a-jour`, { securite_seulement: securiteSeulement }),
   fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 

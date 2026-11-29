@@ -118,7 +118,100 @@ export interface SessionNode extends Session {
 export type LiveMessage =
   | { type: "session"; session: Session }
   | { type: "event"; event: SessionEvent }
-  | { type: "sessions_deleted"; ids: string[] };
+  | { type: "sessions_deleted"; ids: string[] }
+  | { type: "etat"; etat: EtatMachine }
+  | { type: "journal"; entree: EntreeJournal };
+
+// Supervision : l'état de chaque serveur et nœud, relevé par SSH en lecture seule toutes les minutes.
+export interface Disque {
+  point: string;
+  type: string;
+  taille_ko: number;
+  utilise_ko: number;
+  pourcent: number;
+}
+
+export interface Interface {
+  nom: string;
+  etat: string;
+  vitesse_mbs: number | null;
+  adresses: string[];
+  rx_octets: number;
+  tx_octets: number;
+}
+
+export interface Gpu {
+  index: number;
+  nom: string;
+  utilisation: number;
+  memoire_utilisee_mio: number;
+  memoire_totale_mio: number;
+  temperature: number | null;
+}
+
+export interface Systeme {
+  machine_id: string;
+  lu_le: string;
+  os: string;
+  noyau: string;
+  uptime_s: number;
+  charge: number[];
+  coeurs: number;
+  cpu: number;
+  memoire_totale_ko: number;
+  memoire_dispo_ko: number;
+  ram: number;
+  disques: Disque[];
+  interfaces: Interface[];
+  ports: { adresse: string; processus: string | null }[];
+  gpus: Gpu[];
+  mises_a_jour: { paquet: string; version: string; securite: boolean }[];
+  redemarrage_requis: boolean;
+  en_echec: string[];
+  logiciels: Record<string, string>;
+}
+
+export interface EtatMachine {
+  machine_id: string;
+  joignable: boolean;
+  systeme: Systeme | null;
+  erreur: string | null;
+  injoignable_depuis: string | null;
+  lu_le: string | null;
+}
+
+export interface Mesure {
+  ts: string;
+  cpu: number;
+  ram: number;
+  disque: number;
+  rx_octets: number;
+  tx_octets: number;
+}
+
+export type Gravite = "crit" | "warn" | "info";
+
+export interface Alerte {
+  id: string;
+  gravite: Gravite;
+  machine_id: string;
+  titre: string;
+  detail: string;
+  depuis: string | null;
+  sourdine_jusqu_a: string | null;
+}
+
+export interface EntreeJournal {
+  id: number;
+  ts: string;
+  qui: string;
+  machine_id: string;
+  action: string;
+  statut: "en_cours" | "ok" | "erreur";
+  sortie: string;
+  session_id: string | null;
+  fin: string | null;
+}
 
 export const ACTIVE: ReadonlySet<SessionStatus> = new Set(["running", "waiting_approval", "waiting_input"]);
 

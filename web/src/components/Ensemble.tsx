@@ -1,0 +1,320 @@
+import { useState } from "react";
+import { api } from "../api";
+import { hhmm, machineColor } from "../labels";
+import { aTraiter, COULEUR_SANTE, duree, ilYa, sante } from "../sante";
+import type { Alerte, Approval, EntreeJournal, EtatMachine, Machine, Session } from "../types";
+import { ACTIVE } from "../types";
+import { libelleAccord, StatutTache, useDemanderAClaude } from "./Console";
+import { useToast } from "./bits";
+
+interface Supervision {
+  machines: Machine[];
+  etats: Record<string, EtatMachine>;
+  alertes: Alerte[];
+  onCreated: (s: Session) => void;
+  onAlertes: () => void; // relire les alertes après une sourdine
+}
+
+function Barre({ pct, titre }: { pct: number | undefined; titre: string }) {
+  if (pct === undefined) return <span className="note">–</span>;
+  const c = pct >= 90 ? "var(--crit)" : pct >= 75 ? "var(--warn)" : "var(--ok)";
+  return (
+    <span className="bar" title={`${titre} ${pct} %`}>
+      <i style={{ width: `${Math.min(100, pct)}%`, background: c }} />
+      <span className="mono">{Math.round(pct)} %</span>
+    </span>
+  );
+}
+
+function BoutonsAlerte({ a, onCreated, onAlertes, machines }: { a: Alerte } & Omit<Supervision, "etats" | "alertes">) {
+  const demander = useDemanderAClaude(machines, onCreated);
+  const toast = useToast();
+  const sourdine = async (heures: number | null) => {
+    try {
+      if (heures === null) await api.leverSourdine(a.id);
+      else await api.sourdine(a.id, heures);
+      onAlertes();
+    } catch (e) {
+      toast(String((e as Error).message));
+    }
+  };
+  return (
+    <span className="row">
+      <button type="button" className="btn small primary" onClick={() => void demander(a)}>
+        Demander à Claude
+      </button>
+      {a.sourdine_jusqu_a ? (
+        <button type="button" className="btn small" onClick={() => void sourdine(null)}>
+          Réveiller
+        </button>
+      ) : (
+        <button type="button" className="btn small" onClick={() => void sourdine(24)}>
+          Sourdine 24 h
+        </button>
+      )}
+    </span>
+  );
+}
+
+export function LigneAlerte(props: { a: Alerte } & Omit<Supervision, "etats" | "alertes">) {
+  const { a, machines } = props;
+  const m = machines.find((x) => x.id === a.machine_id);
+  return (
+    <li className={`triage g-${a.gravite}${a.sourdine_jusqu_a ? " muted" : ""}`}>
+      <span className="sdot" style={{ background: a.gravite === "crit" ? "var(--crit)" : "var(--warn)" }} />
+      <span className="t">
+        <b>{a.titre}</b>
+        <small className="note">
+          {a.detail}
+          {a.depuis ? ` · depuis ${hhmm(a.depuis)}` : ""}
+          {a.sourdine_jusqu_a ? ` · en sourdine jusqu'à ${hhmm(a.sourdine_jusqu_a)}` : ""}
+        </small>
+      </span>
+      {m && <span className="mach">{m.name}</span>}
+      <BoutonsAlerte {...props} />
+    </li>
+  );
+}
+
+export function Ensemble({
+  machines,
+  sessions,
+  etats,
+  alertes,
+  journal,
+  accords,
+  onCreated,
+  onAlertes,
+  onValider,
+}: Supervision & {
+  sessions: Session[];
+  journal: EntreeJournal[];
+  accords: Approval[];
+  onValider: () => void;
+}) {
+  const serveurs = machines.filter((m) => m.kind === "serveur");
+  const supervisees = machines.filter((m) => m.role !== "contact" && m.ssh_target);
+  const joignables = supervisees.filter((m) => etats[m.id]?.joignable).length;
+  const actives = alertes.filter((a) => !a.sourdine_jusqu_a);
+  const liste = aTraiter(alertes, accords, journal).slice(0, 12);
+  const props = { machines, onCreated, onAlertes };
+  return (
+    <div className="pad">
+      <div className="head" style={{ padding: 0, border: 0 }}>
+        <div>
+          <h1>Vue d'ensemble</h1>
+          <p>Tes clusters, ce qui demande ton attention et ce que fait Claude.</p>
+        </div>
+      </div>
+      <div className="stats">
+        <a className="stat" href="#/machines">
+          <b>
+            {joignables}/{supervisees.length}
+          </b>
+          <span>machines joignables</span>
+        </a>
+        <a className="stat" href="#/alertes">
+          <b style={{ color: actives.some((a) => a.gravite === "crit") ? "var(--crit)" : undefined }}>{actives.length}</b>
+          <span>alertes actives</span>
+        </a>
+        <button type="button" className="stat" onClick={onValider}>
+          <b style={{ color: accords.length ? "var(--warn)" : undefined }}>{accords.length}</b>
+          <span>demandes à valider</span>
+        </button>
+        <a className="stat" href="#/arbre">
+          <b>{sessions.filter((s) => ACTIVE.has(s.status)).length}</b>
+          <span>sessions Claude actives</span>
+        </a>
+      </div>
+
+      <section className="bloc">
+        <h2>À traiter maintenant</h2>
+        {liste.length === 0 ? (
+          <p className="note">Rien d'urgent : aucune alerte, aucune demande en attente, aucune action en échec.</p>
+        ) : (
+          <ul className="triages">
+            {liste.map((x) =>
+              x.genre === "alerte" ? (
+                <LigneAlerte key={`a-${x.alerte.id}`} a={x.alerte} {...props} />
+              ) : x.genre === "accord" ? (
+                <li key={`d-${x.approval.id}`} className="triage g-warn">
+                  <span className="sdot pulse" style={{ background: "var(--warn)" }} />
+                  <span className="t">
+                    <b>Claude demande ton accord</b>
+                    <small className="note mono">{libelleAccord(x.approval)}</small>
+                  </span>
+                  <button type="button" className="btn small primary" onClick={onValider}>
+                    Voir et répondre
+                  </button>
+                </li>
+              ) : (
+                <li key={`j-${x.entree.id}`} className="triage g-crit">
+                  <span className="sdot" style={{ background: "var(--crit)" }} />
+                  <span className="t">
+                    <b>Échec : {x.entree.action}</b>
+                    <small className="note">
+                      {machines.find((m) => m.id === x.entree.machine_id)?.name} · {hhmm(x.entree.ts)}
+                    </small>
+                  </span>
+                  <a className="btn small" href="#/journal">
+                    Voir la sortie
+                  </a>
+                </li>
+              ),
+            )}
+          </ul>
+        )}
+      </section>
+
+      {supervisees.length === 0 && (
+        <p className="empty">
+          Aucun serveur pour l'instant. <a href="#/machines">Ajoute une machine</a> pour la voir ici.
+        </p>
+      )}
+      {[...serveurs, null].map((srv) => {
+        // Les machines hors cluster (relais sans serveur) sont groupées à la fin.
+        const membres = srv
+          ? [srv, ...machines.filter((m) => m.parent_id === srv.id)]
+          : supervisees.filter((m) => m.kind !== "serveur" && !machines.some((x) => x.id === m.parent_id));
+        if (membres.length === 0) return null;
+        return (
+          <section key={srv?.id ?? "-"} className="bloc">
+            {srv ? (
+              <div className="row" style={{ justifyContent: "space-between" }}>
+                <h2>
+                  <span className="mdot" style={{ background: machineColor(machines, srv.id), display: "inline-block", marginRight: 8 }} />
+                  <a href={`#/env/${srv.id}`}>{srv.name}</a>
+                  <small className="note"> · {membres.length - 1} nœuds</small>
+                </h2>
+                <a className="btn small" href={`#/env/${srv.id}`}>
+                  Ouvrir le cluster
+                </a>
+              </div>
+            ) : (
+              <h2>Hors cluster</h2>
+            )}
+            <table className="mtable">
+              <thead>
+                <tr>
+                  <th>Machine</th>
+                  <th>CPU</th>
+                  <th>Mémoire</th>
+                  <th>Disque</th>
+                  <th>Allumée depuis</th>
+                  <th>Relevé</th>
+                </tr>
+              </thead>
+              <tbody>
+                {membres.map((m) => {
+                  const e = etats[m.id];
+                  const s = e?.systeme;
+                  const sa = sante(m.id, etats, alertes);
+                  return (
+                    <tr key={m.id}>
+                      <td>
+                        <span className="sdot" style={{ background: COULEUR_SANTE[sa], display: "inline-block", marginRight: 6 }} />
+                        <b>{m.name}</b>
+                        {e && !e.joignable && <small className="note"> · injoignable</small>}
+                      </td>
+                      <td>
+                        <Barre pct={e?.joignable ? s?.cpu : undefined} titre="CPU" />
+                      </td>
+                      <td>
+                        <Barre pct={e?.joignable ? s?.ram : undefined} titre="Mémoire" />
+                      </td>
+                      <td>
+                        <Barre pct={s && e?.joignable ? Math.max(0, ...s.disques.map((d) => d.pourcent)) : undefined} titre="Disque" />
+                      </td>
+                      <td className="mono">{s ? duree(s.uptime_s) : "–"}</td>
+                      <td className="note">{ilYa(e?.lu_le)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AlertesView({ alertes, ...props }: Omit<Supervision, "etats">) {
+  const actives = alertes.filter((a) => !a.sourdine_jusqu_a);
+  const muettes = alertes.filter((a) => a.sourdine_jusqu_a);
+  return (
+    <div className="pad">
+      <div>
+        <h1>Alertes</h1>
+        <p className="note">
+          Tirées du dernier relevé de chaque machine : injoignable, service en échec, disque plein, mises à jour de
+          sécurité, redémarrage requis.
+        </p>
+      </div>
+      {alertes.length === 0 && <p className="empty">Aucune alerte.</p>}
+      {actives.length > 0 && (
+        <ul className="triages">
+          {actives.map((a) => (
+            <LigneAlerte key={a.id} a={a} {...props} />
+          ))}
+        </ul>
+      )}
+      {muettes.length > 0 && (
+        <section className="bloc">
+          <h2>En sourdine</h2>
+          <ul className="triages">
+            {muettes.map((a) => (
+              <LigneAlerte key={a.id} a={a} {...props} />
+            ))}
+          </ul>
+        </section>
+      )}
+    </div>
+  );
+}
+
+export function JournalView({ journal, machines }: { journal: EntreeJournal[]; machines: Machine[] }) {
+  const [filtre, setFiltre] = useState("");
+  const [ouvert, setOuvert] = useState<number | null>(null);
+  const liste = filtre ? journal.filter((e) => e.machine_id === filtre) : journal;
+  const nom = (id: string) => machines.find((m) => m.id === id)?.name ?? id;
+  return (
+    <div className="pad">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <div>
+          <h1>Journal des actions</h1>
+          <p className="note">Chaque action lancée sur une machine, qui l'a lancée et ce qu'elle a répondu.</p>
+        </div>
+        <select value={filtre} onChange={(e) => setFiltre(e.target.value)} aria-label="Machine">
+          <option value="">Toutes les machines</option>
+          {machines
+            .filter((m) => m.role !== "contact")
+            .map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+        </select>
+      </div>
+      {liste.length === 0 && <p className="empty">Aucune action.</p>}
+      <table className="tasks">
+        <tbody>
+          {liste.map((e) => (
+            <tr key={e.id} onClick={() => setOuvert(ouvert === e.id ? null : e.id)} className={ouvert === e.id ? "sel" : undefined}>
+              <td className="mono">{hhmm(e.ts)}</td>
+              <td>
+                {e.action}
+                {ouvert === e.id && <pre className="logs">{e.sortie || "(pas de sortie)"}</pre>}
+              </td>
+              <td className="mono">{nom(e.machine_id)}</td>
+              <td className="mono">{e.qui}</td>
+              <td>
+                <StatutTache statut={e.statut} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

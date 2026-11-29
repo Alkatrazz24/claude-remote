@@ -6,6 +6,8 @@ import { AppSession } from "./components/AppSession";
 import { ClesView } from "./components/ClesView";
 import { CatalogueView, type CatalogueTab } from "./components/CatalogueView";
 import { EnvView, type EnvTab } from "./components/EnvView";
+import { AValider, Palette, Taches, TopBar, useAccords } from "./components/Console";
+import { AlertesView, Ensemble, JournalView } from "./components/Ensemble";
 import { MachinesView } from "./components/MachinesView";
 import { NewSession, openPrincipal } from "./components/NewSession";
 import { SessionView } from "./components/SessionView";
@@ -48,7 +50,26 @@ export function App() {
     setToken(null);
     setAuth("failed");
   }, []);
-  const { state, dispatch, loadEvents } = useLive(auth === "ok", onUnauthorized);
+  const { state, dispatch, loadEvents, refreshAlertes } = useLive(auth === "ok", onUnauthorized);
+  const [accords, relireAccords] = useAccords(state.pending, auth === "ok" && state.ready);
+  const [palette, setPalette] = useState(false);
+  const [valider, setValider] = useState(false);
+
+  // Ctrl K (ou ⌘ K) : la recherche ; D, hors d'un champ de saisie : les demandes à valider.
+  useEffect(() => {
+    const on = (e: KeyboardEvent) => {
+      const saisie = e.target instanceof HTMLElement && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPalette((p) => !p);
+      } else if (e.key === "Escape") {
+        setPalette(false);
+        setValider(false);
+      } else if (!saisie && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "d") setValider((v) => !v);
+    };
+    window.addEventListener("keydown", on);
+    return () => window.removeEventListener("keydown", on);
+  }, []);
   const sessions = useMemo(() => Object.values(state.sessions), [state.sessions]);
   const waiting = useMemo(() => new Set(Object.values(state.pending)), [state.pending]);
 
@@ -75,7 +96,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -108,6 +129,23 @@ export function App() {
     );
   } else if (screen.startsWith("catalogue"))
     body = <CatalogueView machines={state.machines} tab={(screen.split("/")[1] as CatalogueTab | undefined) ?? "installe"} onCreated={onCreated} />;
+  else if (screen === "ensemble")
+    body = (
+      <Ensemble
+        machines={state.machines}
+        sessions={sessions}
+        etats={state.etats}
+        alertes={state.alertes}
+        journal={state.journal}
+        accords={accords}
+        onCreated={onCreated}
+        onAlertes={refreshAlertes}
+        onValider={() => setValider(true)}
+      />
+    );
+  else if (screen === "alertes")
+    body = <AlertesView machines={state.machines} alertes={state.alertes} onCreated={onCreated} onAlertes={refreshAlertes} />;
+  else if (screen === "journal") body = <JournalView journal={state.journal} machines={state.machines} />;
   else if (screen === "claude-remote") body = <AppSession sessions={sessions} onCreated={onCreated} />;
   else if (screen === "cles") body = <ClesView machines={state.machines} />;
   else if (screen === "arbre")
@@ -138,13 +176,41 @@ export function App() {
   return (
     <ToastProvider>
       <div className="app">
-        <Sidebar route={screen} sessions={sessions} machines={state.machines} live={state.live} fresh={fresh} waiting={waiting} />
+        <Sidebar
+          route={screen}
+          sessions={sessions}
+          machines={state.machines}
+          live={state.live}
+          fresh={fresh}
+          waiting={waiting}
+          etats={state.etats}
+          alertes={state.alertes}
+        />
         <main>
+          <TopBar
+            route={screen}
+            machines={state.machines}
+            sessions={sessions}
+            aValider={accords.length}
+            onPalette={() => setPalette(true)}
+            onValider={() => setValider(true)}
+          />
           <div className="screen" key={screen}>
             {body}
           </div>
+          <Taches journal={state.journal} machines={state.machines} />
         </main>
       </div>
+      {palette && <Palette machines={state.machines} sessions={sessions} onClose={() => setPalette(false)} />}
+      {valider && (
+        <AValider
+          accords={accords}
+          sessions={state.sessions}
+          machines={state.machines}
+          onDecided={relireAccords}
+          onClose={() => setValider(false)}
+        />
+      )}
     </ToastProvider>
   );
 }

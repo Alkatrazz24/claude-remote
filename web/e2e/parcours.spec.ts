@@ -148,3 +148,26 @@ test("une commande irréversible est refusée sans même demander", async ({ pag
   await expect(page.getByText("ne doit jamais s'afficher")).toHaveCount(0);
   await expect(page.locator("[data-permission]")).toHaveCount(1); // seulement celle du test précédent
 });
+
+test("la console : vue d'ensemble relevée, Ctrl K, sourdine et demandes à valider", async ({ page }) => {
+  await page.goto("/#/ensemble");
+  await expect(page.getByRole("heading", { name: "Vue d'ensemble" })).toBeVisible();
+  // En démo, worker-1 est relevé (lectures inventées) dès le démarrage du serveur.
+  await expect(page.locator(".mtable").getByText("worker-1")).toBeVisible();
+  await expect(page.getByText("1/1")).toBeVisible();
+  await expect(page.locator(".triage").filter({ hasText: "mise(s) à jour de sécurité" })).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  await page.getByLabel("Rechercher").fill("alertes");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Alertes" })).toBeVisible();
+  await page.getByRole("button", { name: "Sourdine 24 h" }).first().click();
+  await expect(page.getByRole("heading", { name: "En sourdine" })).toBeVisible();
+  await page.getByRole("button", { name: "Réveiller" }).click();
+  await expect(page.getByRole("heading", { name: "En sourdine" })).toHaveCount(0);
+
+  await page.keyboard.press("d");
+  await expect(page.getByRole("dialog", { name: "Demandes à valider" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog", { name: "Demandes à valider" })).toHaveCount(0);
+});
