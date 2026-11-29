@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "../api";
 import { session } from "../fixtures";
-import { alerte, entree, etat, gpu, poste, s01 } from "../supervision.fixtures";
+import { alerte, entree, etat, gpu, poste, serveurA } from "../supervision.fixtures";
 import { ToastProvider } from "./bits";
 import { choixPalette, filtrer, miettes, Palette, Taches } from "./Console";
 import { Ensemble } from "./Ensemble";
@@ -14,13 +14,13 @@ afterEach(() => {
 
 test("le fil d'Ariane suit l'écran", () => {
   const s = session({ id: "x", title: "Vérifier le RAID", machine_id: "cluster-a" });
-  expect(miettes("env/cluster-a/services", [s01], []).map((m) => m.label)).toEqual(["Vue d'ensemble", "cluster-a", "Services"]);
-  expect(miettes("session/x", [s01], [s]).map((m) => m.label)).toEqual(["Vue d'ensemble", "cluster-a", "Vérifier le RAID"]);
+  expect(miettes("env/cluster-a/services", [serveurA], []).map((m) => m.label)).toEqual(["Vue d'ensemble", "cluster-a", "Services"]);
+  expect(miettes("session/x", [serveurA], [s]).map((m) => m.label)).toEqual(["Vue d'ensemble", "cluster-a", "Vérifier le RAID"]);
   expect(miettes("ensemble", [], [])).toEqual([{ label: "Vue d'ensemble" }]);
 });
 
 test("la recherche trouve sans accents ni casse, mot par mot", () => {
-  const choix = choixPalette([s01, gpu, poste], [session({ id: "x", title: "Réparer nginx" })]);
+  const choix = choixPalette([serveurA, gpu, poste], [session({ id: "x", title: "Réparer nginx" })]);
   expect(filtrer(choix, "reparer").map((c) => c.href)).toEqual(["#/session/x"]);
   expect(filtrer(choix, "terminal gpu").map((c) => c.href)).toEqual(["#/terminal/gpu-1"]);
   expect(filtrer(choix, "poste")).toEqual([]); // le poste n'a pas de terminal SSH
@@ -28,7 +28,7 @@ test("la recherche trouve sans accents ni casse, mot par mot", () => {
 
 test("Ctrl K : flèches et Entrée ouvrent le choix", async () => {
   const fermer = vi.fn();
-  render(<Palette machines={[s01]} sessions={[]} onClose={fermer} />);
+  render(<Palette machines={[serveurA]} sessions={[]} onClose={fermer} />);
   await userEvent.type(screen.getByLabelText("Rechercher"), "cluster");
   await userEvent.keyboard("{ArrowDown}{ArrowUp}{Enter}");
   expect(location.hash).toBe("#/env/cluster-a");
@@ -50,7 +50,7 @@ test("vue d'ensemble : machines du cluster, alerte à traiter, Demander à Claud
   render(
     <ToastProvider>
       <Ensemble
-        machines={[poste, s01, gpu]}
+        machines={[poste, serveurA, gpu]}
         sessions={[]}
         etats={{ "cluster-a": etat("cluster-a", 12), "gpu-1": etat("gpu-1", 80, false) }}
         alertes={[alerte("gpu-1:injoignable", "gpu-1", "crit")]}
@@ -77,7 +77,7 @@ test("à traiter : le même problème sur deux nœuds tient en une ligne, Claude
   render(
     <ToastProvider>
       <Ensemble
-        machines={[s01, gpu, gpu2]}
+        machines={[serveurA, gpu, gpu2]}
         sessions={[]}
         etats={{}}
         alertes={[sec("gpu-1"), sec("gpu-2")]}

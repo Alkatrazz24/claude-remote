@@ -5,9 +5,9 @@ import type { Catalogue, Machine } from "../types";
 import { CatalogueView, items, lignes } from "./CatalogueView";
 
 const poste: Machine = { id: "poste", name: "poste", role: "contact", ssh_target: null, claude_code_version: "2.1.400" };
-const s01: Machine = { id: "s01", name: "s01", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: "2.1.400" };
-const gpu: Machine = { id: "gpu-1", name: "gpu-1", role: "relay", kind: "noeud", parent_id: "s01", ssh_target: "root@10.0.0.61", claude_code_version: null };
-const machines = [poste, s01, gpu];
+const serveurA: Machine = { id: "serveur-a", name: "serveur-a", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: "2.1.400" };
+const gpu: Machine = { id: "gpu-1", name: "gpu-1", role: "relay", kind: "noeud", parent_id: "serveur-a", ssh_target: "root@10.0.0.61", claude_code_version: null };
+const machines = [poste, serveurA, gpu];
 
 const cat: Catalogue = {
   elements: [{ genre: "skills", nom: "systemd", description: "Relancer des services", version: "1.4.0", source: "projet", contenu: "---\n---", maj: null }],
@@ -33,7 +33,7 @@ test("installer une skill sur tout un cluster, dans un dossier de projet", async
   vi.spyOn(api, "catalogue").mockResolvedValue(cat);
   inventaire();
   const installer = vi.spyOn(api, "installer").mockResolvedValue([
-    { machine_id: "s01", ok: true, erreur: null },
+    { machine_id: "serveur-a", ok: true, erreur: null },
     { machine_id: "gpu-1", ok: false, erreur: "clé de l'app refusée" },
   ]);
   render(<CatalogueView machines={machines} tab="banque" onCreated={vi.fn()} />);
@@ -41,12 +41,12 @@ test("installer une skill sur tout un cluster, dans un dossier de projet", async
   expect(within(carte).getByText("v1.4.0")).toBeInTheDocument();
   await userEvent.click(within(carte).getByRole("button", { name: "Installer…" }));
   const form = screen.getByRole("form", { name: "Installer systemd" });
-  await userEvent.click(within(form).getByLabelText("Tout Cluster s01"));
+  await userEvent.click(within(form).getByLabelText("Tout Cluster serveur-a"));
   await userEvent.type(within(form).getByLabelText("Dossier"), "/srv/projet");
   await userEvent.click(within(form).getByRole("button", { name: "Installer sur 2 machines" }));
-  expect(installer).toHaveBeenCalledWith("skills", "systemd", ["s01", "gpu-1"], "/srv/projet");
+  expect(installer).toHaveBeenCalledWith("skills", "systemd", ["serveur-a", "gpu-1"], "/srv/projet");
   const res = await screen.findByRole("list", { name: "Résultat de l'installation" });
-  expect(res).toHaveTextContent("s01 : installé");
+  expect(res).toHaveTextContent("serveur-a : installé");
   expect(res).toHaveTextContent("gpu-1 : clé de l'app refusée");
 });
 
@@ -55,23 +55,23 @@ test("où c'est installé : par cluster, avec la version en retard sur le catalo
   vi.spyOn(api, "inventaire").mockImplementation((id) =>
     id === "gpu-1"
       ? Promise.reject(new Error("pas de réponse"))
-      : Promise.resolve({ skills: [{ nom: "systemd", version: id === "s01" ? "1.3.0" : "1.4.0", dossier: "~" }], agents: [], plugins: [], erreur_plugins: null }),
+      : Promise.resolve({ skills: [{ nom: "systemd", version: id === "serveur-a" ? "1.3.0" : "1.4.0", dossier: "~" }], agents: [], plugins: [], erreur_plugins: null }),
   );
   render(<CatalogueView machines={machines} tab="installe" onCreated={vi.fn()} />);
   expect(await screen.findByText("gpu-1 : pas de réponse")).toBeInTheDocument();
   expect(await screen.findByRole("button", { name: "→ 1.4.0" })).toBeInTheDocument();
   const sur = screen.getByLabelText("Machines qui ont systemd");
-  expect(within(sur).getAllByTitle("~/.claude").map((c) => c.textContent)).toEqual(["poste", "s01"]);
+  expect(within(sur).getAllByTitle("~/.claude").map((c) => c.textContent)).toEqual(["poste", "serveur-a"]);
   expect(screen.getByText("1 à mettre à jour", { exact: false })).toBeInTheDocument();
 });
 
 test("lignes : une ligne par élément, avec chaque machine et son dossier", () => {
   const l = lignes({
-    s01: { ok: true, inv: { skills: [{ nom: "a", version: "1", dossier: "~" }, { nom: "a", version: "1", dossier: "/p" }], agents: [], plugins: [{ id: "x@m", version: "2", scope: "user", actif: true }], erreur_plugins: null } },
+    serveurA: { ok: true, inv: { skills: [{ nom: "a", version: "1", dossier: "~" }, { nom: "a", version: "1", dossier: "/p" }], agents: [], plugins: [{ id: "x@m", version: "2", scope: "user", actif: true }], erreur_plugins: null } },
     gpu: { ok: false, erreur: "x" },
   });
   expect(l.map((x) => `${x.genre}/${x.nom}`)).toEqual(["plugins/x@m", "skills/a"]);
-  expect(l[1]?.sur.s01).toHaveLength(2);
+  expect(l[1]?.sur.serveurA).toHaveLength(2);
 });
 
 test("le catalogue marque ce qui est installé et replie les plugins des marchés", async () => {
@@ -92,7 +92,7 @@ test("la sélection claude-remote s'installe d'un clic là où elle manque", asy
   const sel = { genre: "skills" as const, nom: "reseau", description: "Réseau", version: "1.0.0", source: "claude-remote", contenu: "", maj: null };
   vi.spyOn(api, "catalogue").mockResolvedValue({ ...cat, elements: [...cat.elements, sel] });
   vi.spyOn(api, "inventaire").mockImplementation((id) =>
-    Promise.resolve({ skills: id === "s01" ? [{ nom: "reseau", version: "1.0.0", dossier: "~" }] : [], agents: [], plugins: [], erreur_plugins: null }),
+    Promise.resolve({ skills: id === "serveur-a" ? [{ nom: "reseau", version: "1.0.0", dossier: "~" }] : [], agents: [], plugins: [], erreur_plugins: null }),
   );
   const installer = vi.spyOn(api, "installer").mockResolvedValue([]);
   render(<CatalogueView machines={machines} tab="installe" onCreated={vi.fn()} />);

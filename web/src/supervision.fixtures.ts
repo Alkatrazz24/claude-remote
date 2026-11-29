@@ -1,6 +1,6 @@
 import type { Alerte, EntreeJournal, EtatMachine, Machine } from "./types";
 
-export const s01: Machine = { id: "cluster-a", name: "cluster-a", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: null };
+export const serveurA: Machine = { id: "cluster-a", name: "cluster-a", role: "relay", kind: "serveur", ssh_target: "root@10.0.0.1", claude_code_version: null };
 export const gpu: Machine = { id: "gpu-1", name: "gpu-1", role: "relay", kind: "noeud", parent_id: "cluster-a", ssh_target: "root@10.0.0.61", claude_code_version: null };
 export const poste: Machine = { id: "poste", name: "poste", role: "contact", ssh_target: null, claude_code_version: null };
 

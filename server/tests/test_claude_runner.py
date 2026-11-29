@@ -298,15 +298,18 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
 
     claude = Path(tmp_path) / ".claude"
     (claude / "agents").mkdir(parents=True)
-    (claude / "agents" / "reseau-s01.md").write_text(
-        "---\nname: reseau-s01\ndescription: Le réseau de s01\ntools: Bash, Read\nmodel: sonnet\n---\nVLAN 10 et 20.\n"
+    (claude / "agents" / "reseau-serveur-a.md").write_text(
+        "---\nname: reseau-serveur-a\ndescription: Le réseau de serveur-a\ntools: Bash, Read\nmodel: sonnet\n"
+        "---\nVLAN 10 et 20.\n"
     )
     (claude / "agents" / "liste.md").write_text("---\ndescription: x\ntools:\n  - Read\n  - Grep\n---\nCorps\n")
     (claude / "agents" / "vide.md").write_text("---\nname: vide\n---\n")  # sans consignes : ignoré
-    (claude / "agents" / "plie.md").write_text("---\nname: plie\ndescription: >\n  Le stockage\n  de s01.\n---\nZFS.\n")
+    (claude / "agents" / "plie.md").write_text(
+        "---\nname: plie\ndescription: >\n  Le stockage\n  de serveur-a.\n---\nZFS.\n"
+    )
     (claude / "skills" / "sauvegarde").mkdir(parents=True)
     (claude / "skills" / "sauvegarde" / "SKILL.md").write_text("---\nname: sauvegarde\n---\nrestic")
-    (claude / "CLAUDE.md").write_text("# s01\nCluster de calcul.\n")
+    (claude / "CLAUDE.md").write_text("# serveur-a\nCluster de calcul.\n")
     # Plugins installés par `claude plugin install` : portée user, ou projet contenant le dossier de travail.
     cache = claude / "plugins" / "cache"
     for nom in ("ponytail", "projet", "ailleurs", "coupe"):
@@ -338,11 +341,11 @@ async def test_atelier_et_reglages_dans_les_options(tmp_path) -> None:  # type: 
     o = sdk.options
     assert o is not None
     assert o.model == "opus" and o.effort == "high" and o.skills == "all" and o.setting_sources == []
-    assert o.agents is not None and sorted(o.agents) == ["liste", "plie", "reseau-s01"]
-    assert o.agents["plie"].description == "Le stockage de s01."  # description sur plusieurs lignes (YAML >)
-    a = o.agents["reseau-s01"]
+    assert o.agents is not None and sorted(o.agents) == ["liste", "plie", "reseau-serveur-a"]
+    assert o.agents["plie"].description == "Le stockage de serveur-a."  # description sur plusieurs lignes (YAML >)
+    a = o.agents["reseau-serveur-a"]
     assert (a.description, a.prompt, a.tools, a.model) == (
-        "Le réseau de s01",
+        "Le réseau de serveur-a",
         "VLAN 10 et 20.",
         ["Bash", "Read"],
         "sonnet",

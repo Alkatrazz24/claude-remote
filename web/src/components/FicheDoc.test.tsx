@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../api";
-import { etat, gpu, s01 } from "../supervision.fixtures";
+import { etat, gpu, serveurA } from "../supervision.fixtures";
 import type { MembreEquipe } from "../types";
 import { FicheDoc, sectionsSur } from "./FicheDoc";
 
@@ -41,7 +41,7 @@ test("sectionsSur garde les comptes rendus qui nomment la machine", () => {
 test("un nœud : présentation sans métriques, sa doc, la mémoire Claude Code et ce que l'équipe en dit", async () => {
   lectures("## 28/11 · Disques\ngpu-1 : /data plein\n\n## 29/11 · RAID\nrien");
   const e = etat("gpu-1", 87);
-  render(<FicheDoc machine={gpu} machines={[s01, gpu]} etats={{ "gpu-1": e }} onCreated={vi.fn()} />);
+  render(<FicheDoc machine={gpu} machines={[serveurA, gpu]} etats={{ "gpu-1": e }} onCreated={vi.fn()} />);
   expect(await screen.findByText("Ollama")).toBeVisible();
   expect(screen.getByText("vllm")).toBeVisible();
   expect(screen.getByText(/8 cœurs/)).toBeVisible();
@@ -60,7 +60,7 @@ test("Faire rédiger par Claude ouvre une session qui écrit le CLAUDE.md de la 
   const s = { id: "x" } as never;
   const ask = vi.spyOn(api, "askAtelier").mockResolvedValue(s);
   const onCreated = vi.fn();
-  render(<FicheDoc machine={gpu} machines={[s01, gpu]} etats={{}} onCreated={onCreated} />);
+  render(<FicheDoc machine={gpu} machines={[serveurA, gpu]} etats={{}} onCreated={onCreated} />);
   expect(screen.getByText("pas encore relevée")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "✳ Faire rédiger par Claude" }));
   await vi.waitFor(() => expect(onCreated).toHaveBeenCalledWith(s));
@@ -70,7 +70,7 @@ test("Faire rédiger par Claude ouvre une session qui écrit le CLAUDE.md de la 
 test("lecture SSH impossible : c'est dit, le reste s'affiche", async () => {
   lectures("");
   vi.spyOn(api, "memoire").mockRejectedValue(new Error("clé refusée"));
-  render(<FicheDoc machine={s01} machines={[s01, gpu]} etats={{}} onCreated={vi.fn()} />);
+  render(<FicheDoc machine={serveurA} machines={[serveurA, gpu]} etats={{}} onCreated={vi.fn()} />);
   expect(await screen.findByText("Lecture impossible : clé refusée")).toBeVisible();
   expect(screen.getByRole("img", { name: "Graphe du cluster cluster-a" })).toBeVisible();
   expect(await screen.findByText("Aucune session dédiée close pour l'instant.")).toBeVisible();

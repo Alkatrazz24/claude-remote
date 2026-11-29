@@ -251,7 +251,7 @@ async def test_cles_d_une_machine(sshd: tuple[int, Path], tmp_path: Path) -> Non
     m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
     await poser_cle(m, None, MOT_DE_PASSE, cle, known)
     autre = (
-        asyncssh.generate_private_key("ssh-ed25519", comment="ali@poste").export_public_key("openssh").decode().strip()
+        asyncssh.generate_private_key("ssh-ed25519", comment="moi@poste").export_public_key("openssh").decode().strip()
     )
 
     await ajouter_cle(m, None, cle, autre, known)
@@ -279,7 +279,7 @@ async def test_tester(tmp_path: Path) -> None:
     faux = tmp_path / "faux_ssh.py"
     faux.write_text(FAUX_SSH)
     ssh = [sys.executable, str(faux)]
-    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target="root@s01")
+    m = Machine(id="s", name="s", role=MachineRole.RELAY, ssh_target="root@serveur-a")
     r = await verifier(ssh, m, None)
     assert r.ok and r.claude_remote == "claude-remote 0.1.0" and r.claude_code == "2.1.400 (Claude Code)"
     assert r.claude_connecte is True and r.claude_methode == "abonnement"
@@ -307,18 +307,18 @@ async def api(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, Store]]:
 
 async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> None:
     c, store = api
-    serveur = {"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@10.0.0.1"}
+    serveur = {"id": "serveur-a", "name": "serveur-a", "kind": "serveur", "ssh_target": "root@10.0.0.1"}
     assert (await c.post("/api/machines", json=serveur)).status_code == 201
-    noeud = {"id": "gpu-1", "name": "gpu-1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "s01"}
+    noeud = {"id": "gpu-1", "name": "gpu-1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "serveur-a"}
     r = await c.post("/api/machines", json=noeud)
-    assert r.status_code == 201 and r.json()["parent_id"] == "s01"
+    assert r.status_code == 201 and r.json()["parent_id"] == "serveur-a"
 
     for mauvais in (
         {**noeud, "id": "n2", "parent_id": "gpu-1"},  # un nœud n'est pas un serveur
         {**noeud, "id": "n3", "parent_id": None},  # un nœud a toujours un serveur
-        {**serveur, "id": "s02", "parent_id": "s01"},  # un serveur ne se rattache à rien
-        {**serveur, "id": "s03", "ssh_target": None},  # sans cible SSH
-        {**serveur, "id": "s04", "ssh_target": "-oProxyCommand=x"},  # se ferait passer pour une option de ssh
+        {**serveur, "id": "serveur-b", "parent_id": "serveur-a"},  # un serveur ne se rattache à rien
+        {**serveur, "id": "serveur-c", "ssh_target": None},  # sans cible SSH
+        {**serveur, "id": "serveur-d", "ssh_target": "-oProxyCommand=x"},  # se ferait passer pour une option de ssh
     ):
         assert (await c.post("/api/machines", json=mauvais)).status_code == 422, mauvais
 
@@ -331,20 +331,20 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
 
     # Claude Code déjà là, mais pas claude-remote : la machine n'est pas prête, le bouton Installer reste.
     # (Et un nom d'hôte avec un tiret, comme noeud-a1, est accepté.)
-    seul = {**serveur, "id": "s02", "name": "s02", "ssh_target": "root@claude-seul"}
+    seul = {**serveur, "id": "serveur-b", "name": "serveur-b", "ssh_target": "root@claude-seul"}
     r = await c.post("/api/machines", json=seul)
     assert r.status_code == 201, r.text
-    r = await c.post("/api/machines/s02/test")
+    r = await c.post("/api/machines/serveur-b/test")
     assert r.json()["ok"] and r.json()["claude_code"] == "2.1.400 (Claude Code)" and r.json()["claude_remote"] is None
-    m = store.get_machine("s02")
+    m = store.get_machine("serveur-b")
     assert m is not None and m.claude_code_version is None and m.last_seen
-    assert (await c.delete("/api/machines/s02")).status_code == 204
+    assert (await c.delete("/api/machines/serveur-b")).status_code == 204
 
-    assert (await c.delete("/api/machines/s01")).status_code == 409  # gpu-1 y est rattaché
+    assert (await c.delete("/api/machines/serveur-a")).status_code == 409  # gpu-1 y est rattaché
     assert (await c.delete("/api/machines/poste")).status_code == 409
     assert (await c.delete("/api/machines/gpu-1")).status_code == 204
-    assert (await c.delete("/api/machines/s01")).status_code == 204
-    assert (await c.delete("/api/machines/s01")).status_code == 404
+    assert (await c.delete("/api/machines/serveur-a")).status_code == 204
+    assert (await c.delete("/api/machines/serveur-a")).status_code == 404
     assert (await c.post("/api/machines/poste/cle", json={"password": "x"})).status_code == 409
     assert (await c.get("/api/cle")).json()["publique"].startswith("ssh-ed25519 ")
 
@@ -352,13 +352,14 @@ async def test_api_serveurs_et_noeuds(api: tuple[httpx.AsyncClient, Store]) -> N
 async def test_api_cle_machine_injoignable(api: tuple[httpx.AsyncClient, Store]) -> None:
     c, _ = api
     await c.post(
-        "/api/machines", json={"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"}
+        "/api/machines",
+        json={"id": "serveur-a", "name": "serveur-a", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"},
     )
-    r = await c.post("/api/machines/s01/cle", json={"password": "x"})
+    r = await c.post("/api/machines/serveur-a/cle", json={"password": "x"})
     assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]
     # Sans mot de passe, il faut un serveur par où passer.
-    assert (await c.post("/api/machines/s01/cle", json={})).status_code == 422
-    noeud = {"id": "n1", "name": "n1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "s01"}
+    assert (await c.post("/api/machines/serveur-a/cle", json={})).status_code == 422
+    noeud = {"id": "n1", "name": "n1", "kind": "noeud", "ssh_target": "root@10.0.0.61", "parent_id": "serveur-a"}
     await c.post("/api/machines", json=noeud)
     r = await c.post("/api/machines/n1/cle", json={})
     assert r.status_code == 502 and "connexion impossible" in r.json()["detail"]  # le serveur, injoignable ici
@@ -393,14 +394,14 @@ async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path
     cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    s01 = Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
-    store.add_machine(s01)
-    await poser_cle(s01, None, MOT_DE_PASSE, cle, known)
+    serveur_a = Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    store.add_machine(serveur_a)
+    await poser_cle(serveur_a, None, MOT_DE_PASSE, cle, known)
     acces = Acces(ssh=["ssh"], cle=cle, known_hosts=known)
     fond = Fond(create_app(SessionManager(store, lambda _m: FakeRunner()), token="secret", acces=acces))
     base = fond.url.replace("http", "ws") + "/ws/terminal"
     try:
-        async with ws_connect(f"{base}/s01?t=secret&cols=90&rows=20") as ws:
+        async with ws_connect(f"{base}/serveur-a?t=secret&cols=90&rows=20") as ws:
             assert "90x20" in await _lire_jusqu_a(ws, "bienvenue")
             await ws.send(json.dumps({"type": "resize", "cols": 132, "rows": 43}))
             await ws.send(json.dumps({"type": "input", "data": "uptime\n"}))
@@ -418,20 +419,20 @@ async def test_terminal_par_le_navigateur(sshd: tuple[int, Path], tmp_path: Path
             '#!/bin/sh\necho "auth $1 $2 : ouvre https://exemple.org"\n[ -e "$HOME/refus" ] && exit 3\nexit 0\n'
         )
         faux.chmod(0o755)
-        async with ws_connect(f"{base}/s01?t=secret&action=connexion") as ws:
+        async with ws_connect(f"{base}/serveur-a?t=secret&action=connexion") as ws:
             assert "auth auth login : ouvre" in await _lire_jusqu_a(ws, "ouvre")
             with pytest.raises(ConnectionClosed):
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert ws.close_code == 1000
         (maison / "refus").touch()
-        async with ws_connect(f"{base}/s01?t=secret&action=connexion") as ws:
+        async with ws_connect(f"{base}/serveur-a?t=secret&action=connexion") as ws:
             with pytest.raises(ConnectionClosed):
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert ws.close_code == 4500 and "code 3" in (ws.close_reason or "")
 
-        for chemin, code in (("s01?t=faux", 4401), ("zz?t=secret", 4404), ("poste?t=secret", 4409)):
+        for chemin, code in (("serveur-a?t=faux", 4401), ("zz?t=secret", 4404), ("poste?t=secret", 4409)):
             async with ws_connect(f"{base}/{chemin}") as ws:
                 with pytest.raises(ConnectionClosed):
                     await asyncio.wait_for(ws.recv(), 5)
@@ -463,9 +464,9 @@ async def test_installation_par_le_navigateur(
     cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    s01 = Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
-    store.add_machine(s01)
-    await poser_cle(s01, None, MOT_DE_PASSE, cle, known)
+    serveur_a = Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    store.add_machine(serveur_a)
+    await poser_cle(serveur_a, None, MOT_DE_PASSE, cle, known)
     vues: list[tuple[bool, str | None]] = []
 
     def fausse(conteneur: bool = False, dossier: str | None = None) -> str:
@@ -479,20 +480,20 @@ async def test_installation_par_le_navigateur(
     fond = Fond(create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces))
     base = fond.url.replace("http", "ws") + "/ws/installer"
     try:
-        async with ws_connect(f"{base}/s01?dossier=/srv/cr") as ws:
+        async with ws_connect(f"{base}/serveur-a?dossier=/srv/cr") as ws:
             vu = await _lire_jusqu_a(ws, "erreur")
             with pytest.raises(ConnectionClosed):
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert f"installation dans {maison}" in vu and ws.close_code == 1000
-        async with ws_connect(f"{base}/s01?dossier=/echec") as ws:
+        async with ws_connect(f"{base}/serveur-a?dossier=/echec") as ws:
             with pytest.raises(ConnectionClosed):
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
         assert ws.close_code == 4500 and ws.close_reason == "l'installation a échoué (code 3)"
         # Une installation bloquée est arrêtée au bout du délai, et dite en échec.
         monkeypatch.setattr(app_module, "DUREE_INSTALLATION", 0.5)
-        async with ws_connect(f"{base}/s01?dossier=/lent") as ws:
+        async with ws_connect(f"{base}/serveur-a?dossier=/lent") as ws:
             with pytest.raises(ConnectionClosed):
                 while True:
                     await asyncio.wait_for(ws.recv(), 5)
@@ -519,11 +520,13 @@ async def test_atelier_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
     (maison / ".claude" / ".credentials.json").write_text('{"secret": "x"}')
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    store.add_machine(
+        Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    )
     acces = Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
     app = create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-        r = await c.get("/api/machines/s01/atelier")
+        r = await c.get("/api/machines/serveur-a/atelier")
         assert r.status_code == 200, r.text
         assert r.json() == {
             "agents": [{"nom": "reseau", "contenu": "---\nname: reseau\n---\nLe réseau.\n"}],
@@ -533,49 +536,51 @@ async def test_atelier_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
         assert "secret" not in r.text
 
         assert (
-            await c.put("/api/machines/s01/atelier/agents/stockage", json={"contenu": "Stockage"})
+            await c.put("/api/machines/serveur-a/atelier/agents/stockage", json={"contenu": "Stockage"})
         ).status_code == 204
-        r = await c.put("/api/machines/s01/atelier/skills/sauvegarde", json={"contenu": "---\nname: sauvegarde\n---\n"})
+        r = await c.put(
+            "/api/machines/serveur-a/atelier/skills/sauvegarde", json={"contenu": "---\nname: sauvegarde\n---\n"}
+        )
         assert r.status_code == 204
-        r = await c.put("/api/machines/s01/atelier/documentation", json={"contenu": "# s01\n"})
+        r = await c.put("/api/machines/serveur-a/atelier/documentation", json={"contenu": "# serveur-a\n"})
         assert r.status_code == 204
         assert (maison / ".claude" / "agents" / "stockage.md").read_text() == "Stockage"
         assert (maison / ".claude" / "skills" / "sauvegarde" / "SKILL.md").is_file()
-        assert (maison / ".claude" / "CLAUDE.md").read_text() == "# s01\n"
-        a = (await c.get("/api/machines/s01/atelier")).json()
+        assert (maison / ".claude" / "CLAUDE.md").read_text() == "# serveur-a\n"
+        a = (await c.get("/api/machines/serveur-a/atelier")).json()
         assert [x["nom"] for x in a["agents"]] == ["reseau", "stockage"]
         assert [x["nom"] for x in a["skills"]] == ["sauvegarde"]
 
         (maison / ".claude" / "skills" / "sauvegarde" / "script.sh").write_text("echo")
-        assert (await c.delete("/api/machines/s01/atelier/skills/sauvegarde")).status_code == 204
+        assert (await c.delete("/api/machines/serveur-a/atelier/skills/sauvegarde")).status_code == 204
         assert not (maison / ".claude" / "skills" / "sauvegarde").exists()
-        assert (await c.delete("/api/machines/s01/atelier/agents/stockage")).status_code == 204
-        assert (await c.delete("/api/machines/s01/atelier/agents/stockage")).status_code == 502  # déjà parti
+        assert (await c.delete("/api/machines/serveur-a/atelier/agents/stockage")).status_code == 204
+        assert (await c.delete("/api/machines/serveur-a/atelier/agents/stockage")).status_code == 502  # déjà parti
 
         # Noms qui sortiraient du dossier, genre inconnu, nœud de contact : refusés.
-        assert (await c.put("/api/machines/s01/atelier/agents/a.b", json={"contenu": "x"})).status_code == 422
-        assert (await c.put("/api/machines/s01/atelier/agents/.cache", json={"contenu": "x"})).status_code == 422
-        assert (await c.put("/api/machines/s01/atelier/plugins/x", json={"contenu": "x"})).status_code == 422
+        assert (await c.put("/api/machines/serveur-a/atelier/agents/a.b", json={"contenu": "x"})).status_code == 422
+        assert (await c.put("/api/machines/serveur-a/atelier/agents/.cache", json={"contenu": "x"})).status_code == 422
+        assert (await c.put("/api/machines/serveur-a/atelier/plugins/x", json={"contenu": "x"})).status_code == 422
         assert (await c.get("/api/machines/poste/atelier")).status_code == 409
 
-        # Faire modifier l'agent par le Claude du serveur : une session s'ouvre sur s01, dans son dossier personnel.
+        # Faire modifier l'agent par le Claude du serveur : session sur serveur-a, dans son dossier personnel.
         r = await c.post(
-            "/api/machines/s01/atelier/demande",
+            "/api/machines/serveur-a/atelier/demande",
             json={"genre": "agents", "nom": "reseau", "consigne": "Ajoute les VLAN du cluster."},
         )
         assert r.status_code == 201, r.text
         s = r.json()
-        assert s["machine_id"] == "s01" and s["kind"] == "independent" and s["title"] == "Atelier : reseau"
+        assert s["machine_id"] == "serveur-a" and s["kind"] == "independent" and s["title"] == "Atelier : reseau"
         assert s["cwd"] == "/"  # la racine du chroot du faux serveur
         assert (
-            await c.post("/api/machines/s01/atelier/demande", json={"genre": "agents", "consigne": "x"})
+            await c.post("/api/machines/serveur-a/atelier/demande", json={"genre": "agents", "consigne": "x"})
         ).status_code == 422
 
 
 def test_consigne_atelier() -> None:
-    texte = consigne_atelier("agents", "stockage", "Ajoute le pool ZFS.", "/home/ali")
-    assert "`/home/ali/.claude/agents/stockage.md`" in texte and texte.endswith("Demande : Ajoute le pool ZFS.")
-    assert "/home/ali/.claude/CLAUDE.md" in consigne_atelier("documentation", None, "x", "/home/ali/")
+    texte = consigne_atelier("agents", "stockage", "Ajoute le pool ZFS.", "/home/moi")
+    assert "`/home/moi/.claude/agents/stockage.md`" in texte and texte.endswith("Demande : Ajoute le pool ZFS.")
+    assert "/home/moi/.claude/CLAUDE.md" in consigne_atelier("documentation", None, "x", "/home/moi/")
     with pytest.raises(AccesError):
         chemin_atelier("agents", "../x")
 
@@ -631,33 +636,37 @@ async def test_services_par_ssh(sshd: tuple[int, Path], tmp_path: Path) -> None:
     faux.chmod(0o755)
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    store.add_machine(
+        Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    )
     app = create_app(
         SessionManager(store, lambda _m: FakeRunner()), acces=Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
     )
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-        r = await c.get("/api/machines/s01/services")
+        r = await c.get("/api/machines/serveur-a/services")
         assert r.status_code == 200, r.text
         j = r.json()
         assert j["systemd"] and j["en_echec"] == ["grafana-server"]
         assert any(x["nom"] == "prometheus" and x["actif"] == "active" for x in j["services"])
         assert (await c.get("/api/machines/poste/services")).status_code == 409
-        store.add_machine(Machine(id="s02", name="s02", role=MachineRole.RELAY, ssh_target="root@127.0.0.1:1"))
-        assert (await c.get("/api/machines/s02/services")).status_code == 502
+        store.add_machine(
+            Machine(id="serveur-b", name="serveur-b", role=MachineRole.RELAY, ssh_target="root@127.0.0.1:1")
+        )
+        assert (await c.get("/api/machines/serveur-b/services")).status_code == 502
 
 
 async def test_api_cles(api: tuple[httpx.AsyncClient, Store]) -> None:
     c, _ = api
     autre = (
-        asyncssh.generate_private_key("ssh-ed25519", comment="ali@poste").export_public_key("openssh").decode().strip()
+        asyncssh.generate_private_key("ssh-ed25519", comment="moi@poste").export_public_key("openssh").decode().strip()
     )
     r = await c.get("/api/cles")
     assert r.json()["app"]["publique"].startswith("ssh-ed25519 ") and r.json()["app"]["empreinte"].startswith("SHA256:")
     assert r.json()["banque"] == []
 
-    r = await c.put("/api/cles/ali-poste", json={"publique": autre})
+    r = await c.put("/api/cles/mon-poste", json={"publique": autre})
     assert r.status_code == 200 and r.json()["empreinte"] == empreinte(autre)
-    assert [k["nom"] for k in (await c.get("/api/cles")).json()["banque"]] == ["ali-poste"]
+    assert [k["nom"] for k in (await c.get("/api/cles")).json()["banque"]] == ["mon-poste"]
     assert (await c.put("/api/cles/app", json={"publique": autre})).status_code == 422  # nom réservé
     assert (await c.put("/api/cles/x", json={"publique": "pas une clé"})).status_code == 422
     assert (await c.put("/api/cles/x", json={"publique": "-----BEGIN OPENSSH PRIVATE KEY-----"})).status_code == 422
@@ -666,16 +675,17 @@ async def test_api_cles(api: tuple[httpx.AsyncClient, Store]) -> None:
     # Le poste (nœud de contact) : pas par ici. Une machine injoignable : le résultat le dit, sans tout arrêter.
     assert (await c.get("/api/machines/poste/cles")).status_code == 409
     await c.post(
-        "/api/machines", json={"id": "s01", "name": "s01", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"}
+        "/api/machines",
+        json={"id": "serveur-a", "name": "serveur-a", "kind": "serveur", "ssh_target": "root@127.0.0.1:1"},
     )
-    r = await c.post("/api/cles/ali-poste/installer", json={"machines": ["s01", "poste", "inconnue"]})
+    r = await c.post("/api/cles/mon-poste/installer", json={"machines": ["serveur-a", "poste", "inconnue"]})
     res = {x["machine_id"]: x for x in r.json()}
-    assert not res["s01"]["ok"] and "connexion impossible" in res["s01"]["erreur"]
+    assert not res["serveur-a"]["ok"] and "connexion impossible" in res["serveur-a"]["erreur"]
     assert not res["poste"]["ok"] and not res["inconnue"]["ok"]
-    assert (await c.post("/api/cles/absente/installer", json={"machines": ["s01"]})).status_code == 404
+    assert (await c.post("/api/cles/absente/installer", json={"machines": ["serveur-a"]})).status_code == 404
 
-    assert (await c.delete("/api/cles/ali-poste")).status_code == 204
-    assert (await c.delete("/api/cles/ali-poste")).status_code == 404
+    assert (await c.delete("/api/cles/mon-poste")).status_code == 204
+    assert (await c.delete("/api/cles/mon-poste")).status_code == 404
 
 
 async def test_memoire_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
@@ -694,11 +704,13 @@ async def test_memoire_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
     (maison / ".claude" / ".credentials.json").write_text('{"secret": "x"}')
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    store.add_machine(
+        Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    )
     acces = Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
     app = create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces)
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
-        r = await c.get("/api/machines/s01/memoire")
+        r = await c.get("/api/machines/serveur-a/memoire")
         assert r.status_code == 200, r.text
         assert r.json() == [
             {"nom": "-root-infra/MEMORY.md", "contenu": "- [[reseau]] : VLAN du cluster\n"},

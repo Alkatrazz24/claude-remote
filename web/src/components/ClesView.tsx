@@ -104,11 +104,11 @@ function Banque({ cles, machines, onChanged }: { cles: Cles; machines: Machine[]
       <form className="addm" aria-label="Ajouter une clé" onSubmit={ajouter}>
         <label>
           Nom
-          <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="ali-poste" className="mono" />
+          <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="mon-poste" className="mono" />
         </label>
         <label>
           Clé publique (contenu du fichier .pub)
-          <textarea value={publique} onChange={(e) => setPublique(e.target.value)} rows={3} className="mono" placeholder="ssh-ed25519 AAAA… ali@poste" />
+          <textarea value={publique} onChange={(e) => setPublique(e.target.value)} rows={3} className="mono" placeholder="ssh-ed25519 AAAA… moi@poste" />
         </label>
         {erreur && <p className="formerr">{erreur}</p>}
         <div className="row">

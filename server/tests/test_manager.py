@@ -221,7 +221,7 @@ async def test_tree_shows_agents_skills_and_settings(manager: SessionManager, ru
 
     runner.when(
         "réseau",
-        Step("tool", data={"name": "Agent", "input": {"subagent_type": "reseau-s01", "prompt": "VLAN ?"}}),
+        Step("tool", data={"name": "Agent", "input": {"subagent_type": "reseau-serveur-a", "prompt": "VLAN ?"}}),
         Step("tool", data={"name": "Task", "input": {"prompt": "sans type"}}),
         Step("tool", data={"name": "Skill", "input": {"skill": "atelier:sauvegarde"}}),
         tool("Bash", "ip -br a", "eth0 UP"),
@@ -235,7 +235,7 @@ async def test_tree_shows_agents_skills_and_settings(manager: SessionManager, ru
     assert runner.calls[-1].session.reglages == reglages  # transmis à l'exécuteur
     assert manager.get(s.id).reglages == reglages  # gardé en base
     (node,) = [n for n in manager.tree() if n.id == s.id]
-    assert node.agents == ["general-purpose", "reseau-s01"]
+    assert node.agents == ["general-purpose", "reseau-serveur-a"]
     assert node.skills == ["atelier:sauvegarde"]
     assert node.outils == 4 and node.en_attente == 0
 
@@ -266,14 +266,25 @@ async def test_sub_session_on_node_runs_on_its_server() -> None:
     store = Store()
     store.add_machine(Machine(id="main", name="main", role=MachineRole.CONTACT))
     store.add_machine(
-        Machine(id="s01", name="s01", role=MachineRole.RELAY, kind=MachineKind.SERVEUR, ssh_target="root@10.0.0.1")
+        Machine(
+            id="serveur-a",
+            name="serveur-a",
+            role=MachineRole.RELAY,
+            kind=MachineKind.SERVEUR,
+            ssh_target="root@10.0.0.1",
+        )
     )
     store.add_machine(
         Machine(
-            id="n1", name="n1", role=MachineRole.RELAY, kind=MachineKind.NOEUD, parent_id="s01", ssh_target="root@n1"
+            id="n1",
+            name="n1",
+            role=MachineRole.RELAY,
+            kind=MachineKind.NOEUD,
+            parent_id="serveur-a",
+            ssh_target="root@n1",
         )
     )
-    runners = {"main": FakeRunner(), "s01": FakeRunner(), "n1": FakeRunner()}
+    runners = {"main": FakeRunner(), "serveur-a": FakeRunner(), "n1": FakeRunner()}
     runners["main"].when("disques", use("start_subsession", machine_id="n1", prompt="Vérifie les disques", title="n1"))
     manager = SessionManager(store, lambda m: runners[m.id])
     reglages = Reglages(model="opus", consignes="Seulement pour l'orchestrateur")
@@ -288,10 +299,10 @@ async def test_sub_session_on_node_runs_on_its_server() -> None:
     await manager.decide(demande.id, ApprovalDecision.APPROVED)
     await manager.drain()
     (sub,) = [s for s in store.list_sessions() if s.parent_id == p.id]
-    assert (sub.machine_id, sub.runs_on) == ("n1", "s01")
+    assert (sub.machine_id, sub.runs_on) == ("n1", "serveur-a")
     assert sub.reglages.model == "opus" and sub.reglages.consignes is None
-    assert runners["s01"].calls and not runners["n1"].calls
-    assert "n1 (nœud du serveur s01)" in await manager.list_sessions()
+    assert runners["serveur-a"].calls and not runners["n1"].calls
+    assert "n1 (nœud du serveur serveur-a)" in await manager.list_sessions()
 
 
 async def test_supprimer_une_session_et_ses_descendantes(manager: SessionManager) -> None:
