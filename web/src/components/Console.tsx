@@ -32,7 +32,7 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
         reseau: "Réseau",
         logiciels: "Logiciels",
         services: "Services",
-        graphe: "Graphe",
+        graphe: "Graphe et documentation",
         machines: "Machines",
         atelier: "Atelier",
       };

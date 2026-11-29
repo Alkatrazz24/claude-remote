@@ -10,7 +10,8 @@ passe de la machine (une seule fois), le test de connexion et le terminal de sec
   mot de passe ne parte.
 - Atelier : les agents, skills et la documentation Claude Code d'un serveur se lisent et s'écrivent par SFTP,
   dans `~/.claude/agents`, `~/.claude/skills` et `~/.claude/CLAUDE.md`, et nulle part ailleurs (jamais les
-  identifiants Claude, qui sont dans le même dossier).
+  identifiants Claude, qui sont dans le même dossier). La mémoire que Claude Code tient sur la machine
+  (`~/.claude/projects/*/memory/*.md`) se lit aussi, sans jamais s'écrire d'ici.
 """
 
 from __future__ import annotations
@@ -392,6 +393,10 @@ async def executer(
 
 # Atelier : chemins relatifs au dossier personnel du compte SSH.
 AGENTS, SKILLS, DOCUMENTATION = ".claude/agents", ".claude/skills", ".claude/CLAUDE.md"
+PROJETS = ".claude/projects"  # la mémoire de Claude Code : PROJETS/<projet>/memory/<fichier>.md
+NOM_FICHIER = r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}"
+NOM_PROJET = r"[A-Za-z0-9_-][A-Za-z0-9._-]{0,199}"  # le chemin du projet, « / » remplacés par « - »
+MEMOIRE_FICHIERS = 80  # au-delà, le reste n'est pas lu (la page resterait illisible de toute façon)
 TAILLE_MAX = 256 * 1024  # au-delà, le fichier n'est pas un agent ni une skill : on ne le charge pas
 
 
@@ -453,6 +458,27 @@ async def lire_atelier(
                 if texte is not None:
                     skills.append(AtelierItem(nom=nom, contenu=texte))
         return Atelier(agents=agents, skills=skills, documentation=await _lire(sftp, DOCUMENTATION) or "")
+
+
+async def lire_memoire(
+    machine: Machine, via: str | None, cle: Path, known_hosts: Path | None = None, secondes: float = 20
+) -> list[AtelierItem]:
+    """Les fichiers de mémoire que Claude Code a écrits sur la machine, nommés `<projet>/<fichier>.md`."""
+    fichiers: list[AtelierItem] = []
+    async with _sftp(machine, via, cle, known_hosts, secondes) as sftp:
+        for projet in await _noms(sftp, PROJETS):
+            if not re.fullmatch(NOM_PROJET, projet):
+                continue
+            for n in await _noms(sftp, f"{PROJETS}/{projet}/memory"):
+                if len(fichiers) >= MEMOIRE_FICHIERS:
+                    return fichiers
+                chemin = f"{PROJETS}/{projet}/memory/{n}"
+                # Pas de lien symbolique : il pourrait mener aux identifiants Claude, à côté.
+                if n.endswith(".md") and re.fullmatch(NOM_FICHIER, n) and not await sftp.islink(chemin):
+                    texte = await _lire(sftp, chemin)
+                    if texte is not None:
+                        fichiers.append(AtelierItem(nom=f"{projet}/{n}", contenu=texte))
+    return fichiers
 
 
 async def ecrire_atelier(
