@@ -1,4 +1,4 @@
-import type { Approval, Machine, Session, SessionEvent } from "./types";
+import type { Alerte, Approval, EntreeJournal, EtatMachine, Machine, Session, SessionEvent } from "./types";
 
 export type Live = "connecting" | "open" | "closed";
 
@@ -9,6 +9,9 @@ export interface State {
   events: Record<string, SessionEvent[]>; // seulement les sessions ouvertes au moins une fois
   live: Live;
   pending: Record<number, string>; // demandes d'accord sans réponse (lancement, outil) → session qui demande
+  etats: Record<string, EtatMachine>; // dernier état relevé de chaque serveur et nœud
+  alertes: Alerte[];
+  journal: EntreeJournal[]; // actions lancées sur les machines, la plus récente d'abord
 }
 
 export type Action =
@@ -18,7 +21,10 @@ export type Action =
   | { type: "event"; event: SessionEvent }
   | { type: "live"; live: Live }
   | { type: "deleted"; ids: string[] }
-  | { type: "machines"; machines: Machine[] };
+  | { type: "machines"; machines: Machine[] }
+  | { type: "supervision"; etats?: EtatMachine[]; alertes?: Alerte[]; journal?: EntreeJournal[] }
+  | { type: "etat"; etat: EtatMachine }
+  | { type: "journal"; entree: EntreeJournal };
 
 export const initialState: State = {
   ready: false,
@@ -27,7 +33,15 @@ export const initialState: State = {
   events: {},
   live: "connecting",
   pending: {},
+  etats: {},
+  alertes: [],
+  journal: [],
 };
+
+/** Garde la version la plus récente de chaque action, la plus récente d'abord. */
+export function mergeJournal(current: EntreeJournal[], entree: EntreeJournal): EntreeJournal[] {
+  return [entree, ...current.filter((e) => e.id !== entree.id)].sort((a, b) => b.id - a.id).slice(0, 300);
+}
 
 function trackPending(pending: State["pending"], e: SessionEvent): State["pending"] {
   const id = Number(e.payload.approval_id);
@@ -78,6 +92,17 @@ export function reducer(state: State, action: Action): State {
     }
     case "live":
       return { ...state, live: action.live };
+    case "supervision":
+      return {
+        ...state,
+        etats: action.etats ? Object.fromEntries(action.etats.map((e) => [e.machine_id, e])) : state.etats,
+        alertes: action.alertes ?? state.alertes,
+        journal: action.journal ?? state.journal,
+      };
+    case "etat":
+      return { ...state, etats: { ...state.etats, [action.etat.machine_id]: action.etat } };
+    case "journal":
+      return { ...state, journal: mergeJournal(state.journal, action.entree) };
     case "deleted": {
       const gone = new Set(action.ids);
       const keep = <T,>(r: Record<string, T>) => Object.fromEntries(Object.entries(r).filter(([k]) => !gone.has(k)));
