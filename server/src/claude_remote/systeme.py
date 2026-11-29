@@ -507,26 +507,27 @@ def reduire(mesures: list[Mesure], points: int = 120) -> list[Mesure]:
 
 
 # --- actions permises depuis l'interface ------------------------------------------------
-NOM_UNITE = re.compile(r"^[A-Za-z0-9@._:-]{1,128}$")
+# Pas de tiret en tête : `podman stop --all` arrêterait tous les conteneurs. `fullmatch` : ni retour à la ligne.
+NOM_UNITE = re.compile(r"[A-Za-z0-9@_][A-Za-z0-9@._:-]{0,127}")
 HEURE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 ACTIONS_SERVICE = ("restart", "start", "stop")
 LIBELLES = {"restart": "Redémarrer", "start": "Démarrer", "stop": "Arrêter"}
 
 
 def script_service(action: str, unite: str) -> str:
-    if action not in ACTIONS_SERVICE or not NOM_UNITE.match(unite):
+    if action not in ACTIONS_SERVICE or not NOM_UNITE.fullmatch(unite):
         raise ValueError("action ou nom de service refusé")
     return f"systemctl {action} -- '{unite}' && systemctl is-active -- '{unite}'"
 
 
 def script_conteneur(action: str, nom: str) -> str:
-    if action not in ACTIONS_SERVICE or not NOM_UNITE.match(nom):
+    if action not in ACTIONS_SERVICE or not NOM_UNITE.fullmatch(nom):
         raise ValueError("action ou nom de conteneur refusé")
     return f"for c in podman docker; do command -v $c >/dev/null 2>&1 && $c {action} '{nom}' && exit 0; done; exit 1"
 
 
 def script_journaux(unite: str | None, lignes: int) -> str:
-    if unite is not None and not NOM_UNITE.match(unite):
+    if unite is not None and not NOM_UNITE.fullmatch(unite):
         raise ValueError("nom de service refusé")
     filtre = f" -u '{unite}'" if unite else ""
     return f"journalctl --no-pager -o short-iso -n {max(1, min(lignes, 2000))}{filtre} 2>&1"
@@ -535,7 +536,7 @@ def script_journaux(unite: str | None, lignes: int) -> str:
 def script_redemarrage(heure: str | None) -> str:
     if heure is None:
         return "systemctl reboot"
-    if not HEURE.match(heure):
+    if not HEURE.fullmatch(heure):
         raise ValueError("heure attendue au format HH:MM")
     return f"shutdown -r {heure}"
 
