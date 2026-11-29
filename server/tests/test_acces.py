@@ -676,3 +676,33 @@ async def test_api_cles(api: tuple[httpx.AsyncClient, Store]) -> None:
 
     assert (await c.delete("/api/cles/ali-poste")).status_code == 204
     assert (await c.delete("/api/cles/ali-poste")).status_code == 404
+
+
+async def test_memoire_par_sftp(sshd: tuple[int, Path], tmp_path: Path) -> None:
+    """La mémoire de Claude Code sur la machine : seulement `projects/*/memory/*.md`, en lecture."""
+    port, maison = sshd
+    cle = cle_app(tmp_path / "app")
+    (maison / ".ssh").mkdir()
+    (maison / ".ssh" / "authorized_keys").write_text(cle_publique(cle) + "\n")
+    memoire = maison / ".claude" / "projects" / "-root-infra" / "memory"
+    memoire.mkdir(parents=True)
+    (memoire / "MEMORY.md").write_text("- [[reseau]] : VLAN du cluster\n")
+    (memoire / "reseau.md").write_text("VLAN 10 : stockage\n")
+    (memoire / "notes.txt").write_text("pas de la mémoire")
+    (memoire / "lien.md").symlink_to(maison / ".claude" / ".credentials.json")
+    (maison / ".claude" / "projects" / "-root-infra" / "session.jsonl").write_text("{}")
+    (maison / ".claude" / ".credentials.json").write_text('{"secret": "x"}')
+    store = Store()
+    store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
+    store.add_machine(Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}"))
+    acces = Acces(ssh=["ssh"], cle=cle, known_hosts=tmp_path / "kh")
+    app = create_app(SessionManager(store, lambda _m: FakeRunner()), acces=acces)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
+        r = await c.get("/api/machines/s01/memoire")
+        assert r.status_code == 200, r.text
+        assert r.json() == [
+            {"nom": "-root-infra/MEMORY.md", "contenu": "- [[reseau]] : VLAN du cluster\n"},
+            {"nom": "-root-infra/reseau.md", "contenu": "VLAN 10 : stockage\n"},
+        ]
+        assert "secret" not in r.text
+        assert (await c.get("/api/machines/poste/memoire")).status_code == 409

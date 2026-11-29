@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../api";
 import { machineType } from "../labels";
 import { ACTIVE, type Alerte, type Atelier, type AtelierGenre, type EtatMachine, type Machine, type Services, type Session } from "../types";
 import { BoutonsService } from "./Actions";
 import { LogicielsTab, ReseauTab, TableauTab } from "./ClusterTabs";
 import { DemanderAuMembre, EquipeClaude, useEquipe } from "./Equipe";
-import { GrapheTab } from "./GrapheTab";
+import { FicheDoc } from "./FicheDoc";
 import { useToast } from "./bits";
 
 export type EnvTab = "tableau" | "reseau" | "logiciels" | "services" | "graphe" | "machines" | "atelier";
@@ -14,7 +14,7 @@ export const ENV_TABS: [EnvTab, string][] = [
   ["reseau", "Réseau"],
   ["logiciels", "Logiciels"],
   ["services", "Services et vérifications"],
-  ["graphe", "Graphe"],
+  ["graphe", "Graphe et documentation"],
   ["machines", "Machines"],
   ["atelier", "Agents, skills et documentation"],
 ];
@@ -34,7 +34,6 @@ export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {
   const membres = [serveur, ...machines.filter((m) => m.parent_id === serveur.id)];
   const base = `#/env/${serveur.id}`;
   const [equipe, relireEquipe] = useEquipe();
-  const skillsEquipe = useMemo(() => equipe.filter((m) => m.serveur_id === serveur.id).flatMap((m) => m.skills), [equipe, serveur.id]);
   const demander = (domaine: "reseau" | "logiciels" | "monitoring" | "graphe", titre: string) => (
     <DemanderAuMembre serveurId={serveur.id} domaine={domaine} titre={titre} onCreated={onCreated} />
   );
@@ -78,7 +77,7 @@ export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {
       {tab === "services" && <ServicesTab membres={membres} />}
       {tab === "graphe" && demander("graphe", "Graphe")}
       {tab === "graphe" && (
-        <GrapheTab membres={membres} etats={etats} skills={skillsEquipe} onCreated={onCreated} />
+        <FicheDoc machine={serveur} machines={machines} etats={etats} onCreated={onCreated} />
       )}
       {tab === "machines" && <MachinesTab membres={membres} sessions={sessions} />}
       {tab === "atelier" && <AtelierTab membres={membres} onCreated={onCreated} />}

@@ -23,10 +23,11 @@ interface Props {
   membres: Machine[]; // le serveur d'abord, puis ses nœuds
   etats: Record<string, EtatMachine>;
   skills: string[];
+  equipeId?: string; // le serveur dont l'équipe répond (par défaut le premier membre)
   onCreated: (s: Session) => void;
 }
 
-export function GrapheTab({ membres, etats, skills, onCreated }: Props) {
+export function GrapheTab({ membres, etats, skills, equipeId, onCreated }: Props) {
   const g: Graphe = useMemo(() => construire(membres, etats, skills), [membres, etats, skills]);
   const pos = useMemo(() => disposer(g), [g]);
   const [types, setTypes] = useState<Record<TypeNoeud, boolean>>({ machine: true, service: true, logiciel: false, skill: true });
@@ -58,9 +59,10 @@ export function GrapheTab({ membres, etats, skills, onCreated }: Props) {
     setSel(id);
   };
   const demander = async (question: string) => {
-    if (!serveur) return;
+    const equipe = equipeId ?? serveur?.id;
+    if (!equipe) return;
     try {
-      onCreated(await api.ouvrirMembre(serveur.id, "graphe", question));
+      onCreated(await api.ouvrirMembre(equipe, "graphe", question));
     } catch (e) {
       toast((e as Error).message);
     }

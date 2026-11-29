@@ -241,3 +241,15 @@ test("le graphe d'un cluster : ce qui casse si le serveur tombe, puis demander a
   await expect(page.getByRole("heading", { name: "Graphe · cluster-a" })).toBeVisible();
   await expect(page.getByText(/Explique le rôle de gpu-1/).first()).toBeVisible();
 });
+
+test("la fiche d'un nœud : onglet Graphe et documentation, sans métriques", async ({ page }) => {
+  await page.goto("/#/machine/gpu-1");
+  await page.getByRole("link", { name: "Graphe et documentation" }).click();
+  await expect(page).toHaveURL(/#\/machine\/gpu-1\/documentation$/);
+  await expect(page.getByRole("heading", { name: "Présentation" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Documentation et mémoire de Claude" })).toBeVisible();
+  await expect(page.getByRole("img", { name: "Graphe du cluster gpu-1" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Historique" })).toHaveCount(0);
+  await page.getByRole("link", { name: "cluster-a" }).first().click();
+  await expect(page.getByRole("link", { name: "Graphe et documentation" })).toHaveAttribute("aria-current", "page");
+});

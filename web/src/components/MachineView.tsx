@@ -7,6 +7,7 @@ import { ACTIVE } from "../types";
 import { BoutonsService, Confirmer, useAction } from "./Actions";
 import { StatutTache } from "./Console";
 import { LigneAlerte } from "./Ensemble";
+import { FicheDoc } from "./FicheDoc";
 import { Pill, useToast } from "./bits";
 
 type Periode = "1h" | "24h" | "7j";
@@ -113,6 +114,7 @@ export function MachineView({
   alertes,
   journal,
   unite,
+  onglet = "supervision",
   onCreated,
   onAlertes,
 }: {
@@ -124,6 +126,7 @@ export function MachineView({
   alertes: Alerte[];
   journal: EntreeJournal[];
   unite: string;
+  onglet?: "supervision" | "documentation";
   onCreated: (s: Session) => void;
   onAlertes: () => void;
 }) {
@@ -194,199 +197,214 @@ export function MachineView({
         </div>
       </div>
 
-      {s && (
-        <div className="stats">
-          <div className="stat">
-            <b>{Math.round(s.cpu)} %</b>
-            <span>CPU · charge {s.charge.map((c) => c.toFixed(2)).join(" ")}</span>
-          </div>
-          <div className="stat">
-            <b>{Math.round(s.ram)} %</b>
-            <span>
-              mémoire · {octets(s.memoire_dispo_ko * 1024)} libres sur {octets(s.memoire_totale_ko * 1024)}
-            </span>
-          </div>
-          <div className="stat">
-            <b>{Math.max(0, ...s.disques.map((d) => d.pourcent))} %</b>
-            <span>disque le plus plein</span>
-          </div>
-          <div className="stat">
-            <b style={{ color: secu.length ? "var(--warn)" : undefined }}>{s.mises_a_jour.length}</b>
-            <span>
-              mises à jour, dont {secu.length} de sécurité{s.redemarrage_requis ? " · redémarrage requis" : ""}
-            </span>
-          </div>
-        </div>
-      )}
+      <nav className="tabs" aria-label="Fiche">
+        <a href={`#/machine/${machine.id}`} aria-current={onglet === "supervision" ? "page" : undefined}>
+          Supervision
+        </a>
+        <a href={`#/machine/${machine.id}/documentation`} aria-current={onglet === "documentation" ? "page" : undefined}>
+          Graphe et documentation
+        </a>
+      </nav>
 
-      {sesAlertes.length > 0 && (
-        <ul className="triages">
-          {sesAlertes.map((a) => (
-            <LigneAlerte key={a.id} a={a} machines={machines} onCreated={onCreated} onAlertes={onAlertes} />
-          ))}
-        </ul>
-      )}
+      {onglet === "documentation" ? (
+        <FicheDoc machine={machine} machines={machines} etats={etats} onCreated={onCreated} />
+      ) : (
+        <>
+          {s && (
+            <div className="stats">
+              <div className="stat">
+                <b>{Math.round(s.cpu)} %</b>
+                <span>CPU · charge {s.charge.map((c) => c.toFixed(2)).join(" ")}</span>
+              </div>
+              <div className="stat">
+                <b>{Math.round(s.ram)} %</b>
+                <span>
+                  mémoire · {octets(s.memoire_dispo_ko * 1024)} libres sur {octets(s.memoire_totale_ko * 1024)}
+                </span>
+              </div>
+              <div className="stat">
+                <b>{Math.max(0, ...s.disques.map((d) => d.pourcent))} %</b>
+                <span>disque le plus plein</span>
+              </div>
+              <div className="stat">
+                <b style={{ color: secu.length ? "var(--warn)" : undefined }}>{s.mises_a_jour.length}</b>
+                <span>
+                  mises à jour, dont {secu.length} de sécurité{s.redemarrage_requis ? " · redémarrage requis" : ""}
+                </span>
+              </div>
+            </div>
+          )}
 
-      <section className="bloc">
-        <div className="row" style={{ justifyContent: "space-between" }}>
-          <h2>Historique</h2>
-          <span className="row" role="group" aria-label="Période">
-            {(["1h", "24h", "7j"] as const).map((p) => (
-              <button key={p} type="button" className={`btn small${p === periode ? " primary" : ""}`} onClick={() => setPeriode(p)}>
-                {p}
-              </button>
-            ))}
-          </span>
-        </div>
-        <Historique mesures={mesures} />
-      </section>
-
-      {s && s.gpus.length > 0 && (
-        <section className="bloc">
-          <h2>GPU</h2>
-          <table className="mtable">
-            <tbody>
-              {s.gpus.map((g) => (
-                <tr key={g.index}>
-                  <td className="mono">#{g.index}</td>
-                  <td>{g.nom}</td>
-                  <td>{g.utilisation} % utilisé</td>
-                  <td>
-                    {octets(g.memoire_utilisee_mio * 1048576)} / {octets(g.memoire_totale_mio * 1048576)}
-                  </td>
-                  <td>{g.temperature === null ? "–" : `${g.temperature} °C`}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      )}
-
-      {s && (
-        <div className="cols2">
-          <section className="bloc">
-            <h2>Disques</h2>
-            <table className="mtable">
-              <tbody>
-                {s.disques.map((d) => (
-                  <tr key={d.point}>
-                    <td className="mono">{d.point}</td>
-                    <td className="note">{d.type}</td>
-                    <td style={{ color: d.pourcent >= 85 ? "var(--crit)" : undefined }}>{d.pourcent} %</td>
-                    <td className="note">{octets((d.taille_ko - d.utilise_ko) * 1024)} libres</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
-          <section className="bloc">
-            <h2>Réseau</h2>
-            <table className="mtable">
-              <tbody>
-                {s.interfaces.map((i) => (
-                  <tr key={i.nom}>
-                    <td className="mono">{i.nom}</td>
-                    <td>
-                      <span className={`pill ${i.etat === "up" ? "s-done" : "s-pause"}`}>{i.etat}</span>
-                    </td>
-                    <td className="mono">{i.adresses.join(", ") || "–"}</td>
-                    <td className="note">{i.vitesse_mbs ? `${i.vitesse_mbs} Mb/s` : ""}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p className="note mono">Ports : {s.ports.map((p) => `${p.adresse}${p.processus ? ` (${p.processus})` : ""}`).join(", ") || "aucun"}</p>
-          </section>
-        </div>
-      )}
-
-      {s && (
-        <section className="bloc">
-          <h2>Maintenance</h2>
-          {s.en_echec.length > 0 && (
-            <ul className="checks">
-              {s.en_echec.map((u) => (
-                <li key={u}>
-                  <span className="sdot" style={{ background: "var(--crit)" }} />
-                  <b className="mono">{u}</b> en échec
-                  <BoutonsService machineId={machine.id} nom={u} actif="failed" />
-                </li>
+          {sesAlertes.length > 0 && (
+            <ul className="triages">
+              {sesAlertes.map((a) => (
+                <LigneAlerte key={a.id} a={a} machines={machines} onCreated={onCreated} onAlertes={onAlertes} />
               ))}
             </ul>
           )}
-          <div className="row">
-            <button
-              type="button"
-              className="btn"
-              disabled={secu.length === 0}
-              onClick={() => void agir(() => api.misesAJour(machine.id, true))}
-            >
-              Installer les {secu.length} mises à jour de sécurité
-            </button>
-            <Confirmer className="btn" confirmer="Confirmer : tout mettre à jour" onConfirm={() => void agir(() => api.misesAJour(machine.id, false))}>
-              Tout mettre à jour ({s.mises_a_jour.length})
-            </Confirmer>
-            <Confirmer className="btn" confirmer="Confirmer : redémarrer maintenant" onConfirm={() => void agir(() => api.redemarrer(machine.id))}>
-              Redémarrer maintenant
-            </Confirmer>
-            <span className="row">
-              <input type="time" value={heure} onChange={(e) => setHeure(e.target.value)} aria-label="Heure du redémarrage" />
-              <button type="button" className="btn" onClick={() => void agir(() => api.redemarrer(machine.id, heure))}>
-                Redémarrer à {heure}
-              </button>
-            </span>
-          </div>
-          {s.mises_a_jour.length > 0 && (
-            <details>
-              <summary className="note">Paquets à mettre à jour</summary>
-              <p className="mono note">
-                {s.mises_a_jour.map((u) => `${u.paquet} ${u.version}${u.securite ? " (sécurité)" : ""}`).join(" · ")}
-              </p>
-            </details>
+
+          <section className="bloc">
+            <div className="row" style={{ justifyContent: "space-between" }}>
+              <h2>Historique</h2>
+              <span className="row" role="group" aria-label="Période">
+                {(["1h", "24h", "7j"] as const).map((p) => (
+                  <button key={p} type="button" className={`btn small${p === periode ? " primary" : ""}`} onClick={() => setPeriode(p)}>
+                    {p}
+                  </button>
+                ))}
+              </span>
+            </div>
+            <Historique mesures={mesures} />
+          </section>
+
+          {s && s.gpus.length > 0 && (
+            <section className="bloc">
+              <h2>GPU</h2>
+              <table className="mtable">
+                <tbody>
+                  {s.gpus.map((g) => (
+                    <tr key={g.index}>
+                      <td className="mono">#{g.index}</td>
+                      <td>{g.nom}</td>
+                      <td>{g.utilisation} % utilisé</td>
+                      <td>
+                        {octets(g.memoire_utilisee_mio * 1048576)} / {octets(g.memoire_totale_mio * 1048576)}
+                      </td>
+                      <td>{g.temperature === null ? "–" : `${g.temperature} °C`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
           )}
-        </section>
-      )}
 
-      <Journaux machineId={machine.id} unite={unite} />
+          {s && (
+            <div className="cols2">
+              <section className="bloc">
+                <h2>Disques</h2>
+                <table className="mtable">
+                  <tbody>
+                    {s.disques.map((d) => (
+                      <tr key={d.point}>
+                        <td className="mono">{d.point}</td>
+                        <td className="note">{d.type}</td>
+                        <td style={{ color: d.pourcent >= 85 ? "var(--crit)" : undefined }}>{d.pourcent} %</td>
+                        <td className="note">{octets((d.taille_ko - d.utilise_ko) * 1024)} libres</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </section>
+              <section className="bloc">
+                <h2>Réseau</h2>
+                <table className="mtable">
+                  <tbody>
+                    {s.interfaces.map((i) => (
+                      <tr key={i.nom}>
+                        <td className="mono">{i.nom}</td>
+                        <td>
+                          <span className={`pill ${i.etat === "up" ? "s-done" : "s-pause"}`}>{i.etat}</span>
+                        </td>
+                        <td className="mono">{i.adresses.join(", ") || "–"}</td>
+                        <td className="note">{i.vitesse_mbs ? `${i.vitesse_mbs} Mb/s` : ""}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="note mono">Ports : {s.ports.map((p) => `${p.adresse}${p.processus ? ` (${p.processus})` : ""}`).join(", ") || "aucun"}</p>
+              </section>
+            </div>
+          )}
 
-      <div className="cols2">
-        <section className="bloc">
-          <h2>Claude sur cette machine</h2>
-          {sesSessions.length === 0 && <p className="note">Aucune session.</p>}
-          <ul className="checks">
-            {sesSessions.slice(0, 8).map((x) => (
-              <li key={x.id}>
-                <a href={`#/session/${x.id}`}>{x.title}</a> <Pill status={x.status} />
-                {ACTIVE.has(x.status) && <small className="note"> · active</small>}
-              </li>
-            ))}
-          </ul>
-        </section>
-        <section className="bloc">
-          <h2>Dernières actions</h2>
-          {sesActions.length === 0 && <p className="note">Aucune action.</p>}
-          <table className="tasks">
-            <tbody>
-              {sesActions.map((e) => (
-                <tr key={e.id}>
-                  <td className="mono">{hhmm(e.ts)}</td>
-                  <td>{e.action}</td>
-                  <td>
-                    <StatutTache statut={e.statut} />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </section>
-      </div>
+          {s && (
+            <section className="bloc">
+              <h2>Maintenance</h2>
+              {s.en_echec.length > 0 && (
+                <ul className="checks">
+                  {s.en_echec.map((u) => (
+                    <li key={u}>
+                      <span className="sdot" style={{ background: "var(--crit)" }} />
+                      <b className="mono">{u}</b> en échec
+                      <BoutonsService machineId={machine.id} nom={u} actif="failed" />
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="row">
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={secu.length === 0}
+                  onClick={() => void agir(() => api.misesAJour(machine.id, true))}
+                >
+                  Installer les {secu.length} mises à jour de sécurité
+                </button>
+                <Confirmer className="btn" confirmer="Confirmer : tout mettre à jour" onConfirm={() => void agir(() => api.misesAJour(machine.id, false))}>
+                  Tout mettre à jour ({s.mises_a_jour.length})
+                </Confirmer>
+                <Confirmer className="btn" confirmer="Confirmer : redémarrer maintenant" onConfirm={() => void agir(() => api.redemarrer(machine.id))}>
+                  Redémarrer maintenant
+                </Confirmer>
+                <span className="row">
+                  <input type="time" value={heure} onChange={(e) => setHeure(e.target.value)} aria-label="Heure du redémarrage" />
+                  <button type="button" className="btn" onClick={() => void agir(() => api.redemarrer(machine.id, heure))}>
+                    Redémarrer à {heure}
+                  </button>
+                </span>
+              </div>
+              {s.mises_a_jour.length > 0 && (
+                <details>
+                  <summary className="note">Paquets à mettre à jour</summary>
+                  <p className="mono note">
+                    {s.mises_a_jour.map((u) => `${u.paquet} ${u.version}${u.securite ? " (sécurité)" : ""}`).join(" · ")}
+                  </p>
+                </details>
+              )}
+            </section>
+          )}
 
-      {s && Object.keys(s.logiciels).length > 0 && (
-        <p className="note mono">
-          {Object.entries(s.logiciels)
-            .map(([n, v]) => `${n} ${v}`)
-            .join(" · ")}
-        </p>
+          <Journaux machineId={machine.id} unite={unite} />
+
+          <div className="cols2">
+            <section className="bloc">
+              <h2>Claude sur cette machine</h2>
+              {sesSessions.length === 0 && <p className="note">Aucune session.</p>}
+              <ul className="checks">
+                {sesSessions.slice(0, 8).map((x) => (
+                  <li key={x.id}>
+                    <a href={`#/session/${x.id}`}>{x.title}</a> <Pill status={x.status} />
+                    {ACTIVE.has(x.status) && <small className="note"> · active</small>}
+                  </li>
+                ))}
+              </ul>
+            </section>
+            <section className="bloc">
+              <h2>Dernières actions</h2>
+              {sesActions.length === 0 && <p className="note">Aucune action.</p>}
+              <table className="tasks">
+                <tbody>
+                  {sesActions.map((e) => (
+                    <tr key={e.id}>
+                      <td className="mono">{hhmm(e.ts)}</td>
+                      <td>{e.action}</td>
+                      <td>
+                        <StatutTache statut={e.statut} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </section>
+          </div>
+
+          {s && Object.keys(s.logiciels).length > 0 && (
+            <p className="note mono">
+              {Object.entries(s.logiciels)
+                .map(([n, v]) => `${n} ${v}`)
+                .join(" · ")}
+            </p>
+          )}
+        </>
       )}
     </div>
   );
