@@ -32,7 +32,8 @@ test("montre les réglages et ce que la session a utilisé", async () => {
   expect(await screen.findByText("stockage, general-purpose")).toBeInTheDocument();
   expect(screen.getByText("atelier:zfs")).toBeInTheDocument();
   expect(screen.getByText("12 appels · 1 accord en attente")).toBeInTheDocument();
-  expect(screen.getByText("opus")).toBeInTheDocument();
+  expect(screen.getByText("opus")).toBeInTheDocument(); // alias : affiché tel quel
+  expect(screen.getByText("élevé")).toBeInTheDocument();
   expect(screen.getByText("non chargé")).toBeInTheDocument();
   expect(screen.getByText("Prudence.")).toBeInTheDocument();
 });

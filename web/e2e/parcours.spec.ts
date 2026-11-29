@@ -28,6 +28,23 @@ test("démarrer la session principale et voir Claude répondre", async ({ page }
   await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
 });
 
+test("changer de modèle et d'effort en pleine discussion, et voir le contexte", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("Reçu : Et le dossier ?")).toBeVisible();
+  await expect(page.locator(".jauge")).toHaveText(/\d+ %/); // le faux Claude rend compte de sa fenêtre
+  await page.getByLabel("Modèle de la session").selectOption({ label: "Sonnet 5.5" });
+  await expect(page.getByText("Modèle : Sonnet 5.5 · effort par défaut, à partir du prochain message")).toBeVisible();
+  await page.getByLabel("Effort de la session").selectOption({ label: "Effort faible" });
+  await expect(page.getByText("Modèle : Sonnet 5.5 · effort faible, à partir du prochain message")).toBeVisible();
+
+  await page.getByLabel(/Message à/).fill("compacte l'historique");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByText(/Contexte compacté automatiquement : [\d,]+ k tokens résumés/)).toBeVisible();
+  await expect(page.getByText("Contexte compacté, je continue avec le résumé.")).toBeVisible();
+  await expect(page.locator(".side")).toContainText("Dernier modèleSonnet 5.5");
+  await expect(page.locator(".side")).toContainText(/Compactions\d\d:\d\d \(auto/);
+});
+
 test("forker ici crée une branche sans toucher à l'origine", async ({ page }) => {
   await page.goto("/"); // l'écran par défaut est la principale ouverte
   await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();

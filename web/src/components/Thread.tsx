@@ -1,4 +1,6 @@
 import { useRef, useState, type CSSProperties } from "react";
+import { tokens } from "../contexte";
+import { EFFORTS, type Effort, nomModele } from "../labels";
 import type { Session, SessionEvent } from "../types";
 
 export type Notice = "brief" | "result" | "failed" | "denied" | "batch";
@@ -32,7 +34,8 @@ export type Item =
   | { kind: "assistant"; seq: number; text: string }
   | { kind: "tool"; seq: number; name: string; input: string; output?: string; isError?: boolean; denied?: string }
   | { kind: "error"; seq: number; text: string }
-  | { kind: "cloture"; seq: number; text: string };
+  | { kind: "cloture"; seq: number; text: string }
+  | { kind: "repere"; seq: number; text: string }; // modèle changé, contexte compacté
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -162,6 +165,18 @@ export function toItems(events: SessionEvent[]): Item[] {
       case "cloture":
         items.push({ kind: "cloture", seq: e.seq, text: str(p.compte_rendu) });
         break;
+      case "reglages": {
+        const effort = str(p.effort) as Effort;
+        const t = `Modèle : ${nomModele(str(p.model))} · effort ${EFFORTS[effort] ?? "par défaut"}, à partir du prochain message`;
+        items.push({ kind: "repere", seq: e.seq, text: t });
+        break;
+      }
+      case "compaction": {
+        const qui = p.declencheur === "manual" ? "à la demande" : "automatiquement";
+        const avant = typeof p.avant === "number" && p.avant > 0 ? ` : ${tokens(p.avant)} tokens résumés` : "";
+        items.push({ kind: "repere", seq: e.seq, text: `Contexte compacté ${qui}${avant}` });
+        break;
+      }
       default:
         break;
     }
@@ -381,6 +396,12 @@ export function Thread({ events, machineName, color, running, sessions = [], onD
                 </b>
                 {it.denied && <span className="why">Refusé par claude-remote : {it.denied}</span>}
                 {it.output && !it.denied && <span className="out">{it.output}</span>}
+              </div>
+            );
+          case "repere":
+            return (
+              <div key={it.seq} className="repere" {...a} style={style}>
+                <span>{it.text}</span>
               </div>
             );
           case "error":

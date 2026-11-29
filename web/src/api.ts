@@ -125,6 +125,9 @@ export const api = {
     call<Session>("POST", "/api/principal", data),
   // Session « Claude Remote » : ne gère que l'app, dans son dépôt (ou celle déjà ouverte).
   app: () => call<Session>("POST", "/api/app"),
+  /** Modèle ou effort, à tout moment : vaut à partir du message suivant ; null revient au défaut. */
+  regler: (id: string, data: Partial<Pick<Reglages, "model" | "effort">>) =>
+    call<Session>("PATCH", `/api/sessions/${id}/reglages`, data),
   send: (id: string, text: string) => call<Session>("POST", `/api/sessions/${id}/messages`, { text }),
   approvals: (pending = false) => call<Approval[]>("GET", `/api/approvals${pending ? "?pending=true" : ""}`),
   decide: (id: number, decision: "approved" | "denied") =>

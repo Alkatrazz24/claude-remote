@@ -327,3 +327,51 @@ async def test_supprimer_une_session_et_ses_descendantes(manager: SessionManager
     with pytest.raises(SessionError) as e:
         manager.delete(s.id)
     assert e.value.code == 404
+
+
+async def test_changer_de_modele_et_d_effort_en_cours_de_session(manager: SessionManager, runner: FakeRunner) -> None:
+    from claude_remote.models import Reglages, ReglagesUpdate
+
+    reglages = Reglages(model="claude-opus-5-5", effort="high", consignes="En français.")
+    s = await manager.create(
+        SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="main", prompt="x", reglages=reglages)
+    )
+    # Pendant le tour : accepté, vaut au tour suivant ; un champ absent ne change pas.
+    s = await manager.regler(s.id, ReglagesUpdate(model="claude-haiku-5-5"))
+    assert s.reglages == reglages.model_copy(update={"model": "claude-haiku-5-5"})
+    await manager.drain()
+    assert runner.calls[-1].session.reglages.model == "claude-opus-5-5"  # le tour déjà lancé garde son modèle
+    s = await manager.regler(s.id, ReglagesUpdate(effort=None))  # null : retour au réglage par défaut
+    assert s.reglages.effort is None and s.reglages.model == "claude-haiku-5-5"
+    await manager.send(s.id, "suite")
+    await manager.drain()
+    assert runner.calls[-1].session.reglages.model == "claude-haiku-5-5" and runner.calls[-1].resume  # même fil
+    changes = [e.payload for e in manager.store.list_events(s.id) if e.type is EventType.REGLAGES]
+    assert changes == [
+        {"model": "claude-haiku-5-5", "effort": "high"},
+        {"model": "claude-haiku-5-5", "effort": None},
+    ]
+    await manager.regler(s.id, ReglagesUpdate(effort=None))  # rien ne change : aucun événement
+    assert len([e for e in manager.store.list_events(s.id) if e.type is EventType.REGLAGES]) == 2
+    manager.store.update_session(s.id, status=SessionStatus.DONE)
+    with pytest.raises(SessionError) as e:
+        await manager.regler(s.id, ReglagesUpdate(model="claude-sonnet-5-5"))
+    assert e.value.code == 409
+
+
+async def test_le_faux_claude_rend_compte_du_contexte(manager: SessionManager, runner: FakeRunner) -> None:
+    from claude_remote.runner import compacte
+
+    runner.contexte = True
+    runner.when("compacte", say("Je résume."), compacte(), say("Repris."))
+    s = await manager.create(SessionCreate(kind=SessionKind.INDEPENDENT, machine_id="main", prompt="bonjour"))
+    await manager.drain()
+    (premier,) = [e.payload for e in manager.store.list_events(s.id) if e.type is EventType.CONTEXTE]
+    assert premier["fenetre"] == 200_000 and premier["occupe"] > 0 and premier["modele"] == "claude-opus-5-5"
+    await manager.send(s.id, "compacte")
+    await manager.drain()
+    events = manager.store.list_events(s.id)
+    (compaction,) = [e.payload for e in events if e.type is EventType.COMPACTION]
+    assert compaction == {"declencheur": "auto", "avant": premier["occupe"] + 1_500 + 4 * len("Je résume.")}
+    dernier = [e.payload for e in events if e.type is EventType.CONTEXTE][-1]
+    assert dernier["occupe"] < compaction["avant"]

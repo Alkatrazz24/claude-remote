@@ -413,3 +413,64 @@ async def test_session_claude_remote_charge_le_depot(tmp_path) -> None:  # type:
     o = sdk.options
     assert o is not None and isinstance(o.system_prompt, dict)
     assert "session « Claude Remote »" in o.system_prompt["append"] and "Règles du dépôt." in o.system_prompt["append"]
+
+
+async def test_contexte_et_compaction() -> None:
+    usage = {
+        "input_tokens": 12,
+        "cache_read_input_tokens": 40_000,
+        "cache_creation_input_tokens": 900,
+        "output_tokens": 300,
+    }
+    fin = ResultMessage(
+        subtype="success",
+        duration_ms=1,
+        duration_api_ms=1,
+        is_error=False,
+        num_turns=3,
+        session_id="sdk-1",
+        total_cost_usd=0.12,
+        usage={
+            "input_tokens": 30,
+            "output_tokens": 800,
+            "cache_read_input_tokens": 90_000,
+            "cache_creation_input_tokens": 5_000,
+        },
+        model_usage={"claude-sonnet-5-5": {"contextWindow": 200_000}},  # type: ignore[typeddict-item]
+    )
+    sdk = FakeSDK(
+        SystemMessage(subtype="init", data={"session_id": "sdk-1"}),
+        AssistantMessage(content=[TextBlock("Avant.")], model="claude-sonnet-5-5", usage={"input_tokens": 150_000}),
+        SystemMessage(
+            subtype="compact_boundary", data={"compact_metadata": {"trigger": "auto", "pre_tokens": 160_000}}
+        ),
+        AssistantMessage(content=[TextBlock("x")], model="m", parent_tool_use_id="t9", usage={"input_tokens": 5}),
+        AssistantMessage(content=[TextBlock("Après.")], model="claude-sonnet-5-5", usage=usage),
+        fin,
+    )
+    rec = Recorder()
+    await ClaudeRunner(query_fn=sdk).run_turn(TurnRequest(session(), "go", None, False), rec)
+    assert (EventType.COMPACTION, {"declencheur": "auto", "avant": 160_000}) in rec.events
+    assert rec.events[-1] == (
+        EventType.CONTEXTE,
+        {
+            "modele": "claude-sonnet-5-5",
+            "occupe": 41_212,  # le dernier appel du fil principal, pas celui du sous-agent
+            "fenetre": 200_000,
+            "entree": 30,
+            "sortie": 800,
+            "cache_lu": 90_000,
+            "cache_cree": 5_000,
+            "cout_usd": 0.12,
+        },
+    )
+
+
+async def test_modele_et_effort_relus_a_chaque_tour() -> None:
+    s = session().model_copy(
+        update={"reglages": session().reglages.model_copy(update={"model": "claude-haiku-5-5", "effort": "low"})}
+    )
+    sdk = FakeSDK(SystemMessage(subtype="init", data={"session_id": "sdk-1"}), result())
+    await ClaudeRunner(query_fn=sdk, model="claude-opus-5-5").run_turn(TurnRequest(s, "go", "sdk-1", False), Recorder())
+    assert sdk.options is not None
+    assert (sdk.options.model, sdk.options.effort, sdk.options.resume) == ("claude-haiku-5-5", "low", "sdk-1")

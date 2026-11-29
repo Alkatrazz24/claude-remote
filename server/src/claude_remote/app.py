@@ -106,6 +106,7 @@ from .models import (
     Mesure,
     PrincipalCreate,
     Reglages,
+    ReglagesUpdate,
     ResultatInstallation,
     Securite,
     Services,
@@ -913,6 +914,11 @@ def create_app(
     @app.post("/api/sessions/{session_id}/messages", status_code=202, dependencies=api)
     async def send_message(session_id: str, data: MessageCreate) -> Session:
         return await manager.send(session_id, data.text)
+
+    @app.patch("/api/sessions/{session_id}/reglages", dependencies=api)
+    async def regler_session(session_id: str, data: ReglagesUpdate) -> Session:
+        """Change le modèle ou l'effort d'une session à tout moment ; vaut à partir du message suivant."""
+        return await manager.regler(session_id, data)
 
     @app.post("/api/sessions/{session_id}/fork", status_code=201, dependencies=api)
     async def fork_session(session_id: str, data: ForkCreate) -> Session:

@@ -55,6 +55,9 @@ class EventType(StrEnum):
     PERMISSION_REQUEST = "permission_request"  # un outil attend l'accord de l'utilisateur (jalon 5)
     PERMISSION_DECISION = "permission_decision"  # sa réponse : autorisé ou refusé
     CLOTURE = "cloture"  # la personne a clos la session, avec son compte rendu
+    REGLAGES = "reglages"  # modèle ou effort changé en cours de session : vaut à partir du tour suivant
+    CONTEXTE = "contexte"  # fin d'un tour : remplissage de la fenêtre de contexte et tokens du tour
+    COMPACTION = "compaction"  # Claude Code a résumé l'historique pour libérer la fenêtre de contexte
 
 
 # Une destination SSH (`utilisateur@hôte`, `hôte`, `utilisateur@hôte:port` pour un rebond) : ni espace, ni
@@ -75,12 +78,16 @@ class Machine(BaseModel):
     last_seen: str | None = None
 
 
+MODELE = r"^[A-Za-z0-9.\-\[\]_]{1,64}$"  # ex. claude-sonnet-5-5, claude-opus-5-5[1m], ou un alias (opus)
+EFFORT = r"^(low|medium|high|xhigh|max)$"
+
+
 class Reglages(BaseModel):
     """Personnalisation d'une session : modèle, effort, consignes ajoutées, et chargement de l'atelier de la
     machine où tourne Claude (agents et skills de son ~/.claude, son CLAUDE.md)."""
 
-    model: str | None = Field(default=None, pattern=r"^[A-Za-z0-9.\-\[\]_]{1,64}$")
-    effort: str | None = Field(default=None, pattern=r"^(low|medium|high|xhigh|max)$")
+    model: str | None = Field(default=None, pattern=MODELE)
+    effort: str | None = Field(default=None, pattern=EFFORT)
     consignes: str | None = Field(default=None, max_length=10_000)
     atelier: bool = True
 
@@ -526,6 +533,14 @@ class SessionCreate(BaseModel):
     # Pour un nœud : Claude tourne par défaut sur son serveur, qui agit par SSH ; True = sur le nœud lui-même.
     on_node: bool = False
     reglages: Reglages = Field(default_factory=Reglages)
+
+
+class ReglagesUpdate(BaseModel):
+    """Changer le modèle ou l'effort d'une session ouverte. Un champ absent ne change pas ; `null` revient au
+    réglage par défaut de Claude Code."""
+
+    model: str | None = Field(default=None, pattern=MODELE)
+    effort: str | None = Field(default=None, pattern=EFFORT)
 
 
 class MessageCreate(BaseModel):

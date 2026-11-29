@@ -16,7 +16,10 @@ export type EventType =
   | "launch_decision"
   | "permission_request"
   | "permission_decision"
-  | "cloture";
+  | "cloture"
+  | "reglages" // modèle ou effort changé en cours de session
+  | "contexte" // fin d'un tour : fenêtre de contexte et tokens
+  | "compaction"; // l'historique a été résumé pour libérer la fenêtre
 export type PermissionMode = "default" | "plan" | "acceptEdits";
 
 export interface Machine {

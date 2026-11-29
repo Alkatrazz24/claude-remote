@@ -19,6 +19,7 @@ from .models import (
     MachineKind,
     MachineRole,
     PrincipalCreate,
+    ReglagesUpdate,
     Session,
     SessionCreate,
     SessionKind,
@@ -253,6 +254,21 @@ class SessionManager:
             raise SessionError(409, "session terminée")
         await self._start_turn(session, text)
         return self.get(session.id)
+
+    async def regler(self, session_id: str, data: ReglagesUpdate) -> Session:
+        """Change le modèle ou l'effort à tout moment, même pendant un tour : le changement vaut à partir du
+        message suivant (chaque tour relance Claude Code en reprenant la même conversation)."""
+        session = self.get(session_id)
+        if session.status is SessionStatus.DONE:
+            raise SessionError(409, "session terminée")
+        avant = session.reglages
+        apres = avant.model_copy(update=data.model_dump(include=data.model_fields_set))
+        if (apres.model, apres.effort) == (avant.model, avant.effort):
+            return session
+        session = self.store.update_session(session_id, reglages=apres)
+        await self._emit(session_id, EventType.REGLAGES, {"model": apres.model, "effort": apres.effort})
+        self._publish_session(session)
+        return session
 
     # --- orchestration (jalon 4) ---------------------------------------------------
     async def propose_subsession(self, parent_id: str, machine_id: str, cwd: str, prompt: str, title: str) -> str:

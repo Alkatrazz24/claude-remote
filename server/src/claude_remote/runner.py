@@ -125,7 +125,7 @@ class RunnerError(Exception):
 class Step:
     """Une étape de scénario : un message de Claude, un appel d'outil ou une erreur."""
 
-    kind: str  # "assistant" | "tool" | "call" | "error"
+    kind: str  # "assistant" | "tool" | "call" | "compaction" | "error"
     text: str = ""
     data: dict[str, Any] = field(default_factory=dict)
 
@@ -151,6 +151,14 @@ def fail(message: str) -> Step:
     return Step("error", message)
 
 
+def compacte() -> Step:
+    """Claude Code résume l'historique pour libérer la fenêtre de contexte."""
+    return Step("compaction")
+
+
+FENETRE_DEMO = 200_000  # taille de fenêtre affichée par le faux Claude
+
+
 @dataclass
 class FakeRunner:
     """Faux Claude. Chaque règle associe un mot-clé du message à une suite d'étapes ;
@@ -160,6 +168,8 @@ class FakeRunner:
     delay: float = 0.0  # pause entre les étapes, pour voir l'interface bouger en démo
     fallback: Callable[[str], list[Step]] | None = None  # réponse sans règle ; défaut « Reçu : … »
     calls: list[TurnRequest] = field(default_factory=list)
+    contexte: bool = False  # True : chaque tour rend compte du contexte, comme le vrai Claude Code
+    _occupe: dict[str, int] = field(default_factory=dict)  # fenêtre occupée par session SDK
 
     def when(self, keyword: str, *steps: Step) -> FakeRunner:
         self.rules.append((keyword.lower(), list(steps)))
@@ -168,6 +178,7 @@ class FakeRunner:
     async def run_turn(self, req: TurnRequest, emit: Emit) -> str:
         self.calls.append(req)
         sdk_id = req.resume if (req.resume and not req.fork) else f"fake-{uuid.uuid4().hex[:12]}"
+        occupe = self._occupe.get(req.resume or "", 18_000)  # un fork part du contexte de son parent
         for step in self._script(req.prompt):
             if self.delay:
                 await asyncio.sleep(self.delay)
@@ -192,8 +203,28 @@ class FakeRunner:
                 await emit(EventType.TOOL, {"id": tool_id, "name": f"mcp__{TOOL_SERVER}__{name}", "input": args})
                 out = await call_tool(req.orchestrator, req.session, name, args) if req.orchestrator else "pas d'outils"
                 await emit(EventType.TOOL_RESULT, {"tool_use_id": tool_id, "output": out, "is_error": False})
+            elif step.kind == "compaction":
+                await emit(EventType.COMPACTION, {"declencheur": "auto", "avant": occupe})
+                occupe = 6_000  # le résumé remplace l'historique
             elif step.kind == "error":
                 raise RunnerError(step.text)
+            occupe += 1_500 + 4 * len(step.text) + 4 * len(str(step.data.get("output", "")))
+        self._occupe[sdk_id] = occupe
+        if self.contexte:
+            entree = 2 * occupe
+            await emit(
+                EventType.CONTEXTE,
+                {
+                    "modele": req.session.reglages.model or "claude-opus-5-5",
+                    "occupe": occupe,
+                    "fenetre": FENETRE_DEMO,
+                    "entree": entree // 10,
+                    "sortie": 600 + 2 * len(req.prompt),
+                    "cache_lu": entree - entree // 10,
+                    "cache_cree": 1_200,
+                    "cout_usd": None,
+                },
+            )
         return sdk_id
 
     def _script(self, prompt: str) -> list[Step]:
@@ -211,6 +242,7 @@ def demo_runner(delay: float = 0.4) -> FakeRunner:
     fichier, puis répond. Rien n'est envoyé à Anthropic."""
     runner = FakeRunner(
         delay=delay,
+        contexte=True,
         fallback=lambda prompt: [
             say("Je regarde le dossier de travail."),
             read("README.md", "# Exemple\nCe fichier est un exemple du faux Claude."),
@@ -229,6 +261,12 @@ def demo_runner(delay: float = 0.4) -> FakeRunner:
     runner.when(
         "résultat de la sous-session",
         say("Bien reçu. La sous-session a terminé, voici son résultat ci-dessus."),
+    )
+    runner.when(
+        "compacte",
+        say("L'historique devient long : Claude Code le résume."),
+        compacte(),
+        say("Contexte compacté, je continue avec le résumé."),
     )
     runner.when("a refusé la sous-session", say("Compris, je ne lance rien."))
     runner.when("a échoué", say("La sous-session a échoué : je regarde l'erreur avec toi."))

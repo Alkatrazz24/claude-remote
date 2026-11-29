@@ -370,11 +370,14 @@ class Store:
             self._db.execute(f"DELETE FROM sessions WHERE id IN ({marks})", ids)
 
     def update_session(self, session_id: str, **fields: Any) -> Session:
-        allowed = {"status", "sdk_session_id", "title", "parent_id"}
+        allowed = {"status", "sdk_session_id", "title", "parent_id", "reglages"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"champs non modifiables : {sorted(unknown)}")
-        values = {k: (v.value if isinstance(v, SessionStatus) else v) for k, v in fields.items()}
+        values = {
+            k: v.value if isinstance(v, SessionStatus) else v.model_dump_json() if isinstance(v, Reglages) else v
+            for k, v in fields.items()
+        }
         values["updated_at"] = now()
         sets = ", ".join(f"{k} = ?" for k in values)
         with self._lock, self._db:

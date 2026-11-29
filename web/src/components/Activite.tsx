@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { EFFORTS, nomModele } from "../labels";
 import type { Session, SessionNode } from "../types";
 
 export function findNode(nodes: SessionNode[], id: string): SessionNode | undefined {
@@ -30,9 +31,9 @@ export function Activite({ s }: { s: Session }) {
   return (
     <div className="kv">
       <span>Modèle</span>
-      <span>{r?.model ?? "par défaut"}</span>
+      <span>{nomModele(r?.model)}</span>
       <span>Effort</span>
-      <span>{r?.effort ?? "par défaut"}</span>
+      <span>{r?.effort ? EFFORTS[r.effort] : "par défaut"}</span>
       <span>Atelier</span>
       <span>{r?.atelier === false ? "non chargé" : "agents, skills et CLAUDE.md de la machine"}</span>
       {r?.consignes && (

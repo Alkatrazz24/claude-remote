@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
+import { resumeContexte } from "../contexte";
 import { KIND, MODE, hhmm, machineColor } from "../labels";
 import type { Machine, Session, SessionEvent } from "../types";
 import { MachineTag, Pill, useToast } from "./bits";
 import { Activite } from "./Activite";
+import { ChoixModele, DetailContexte, JaugeContexte } from "./PiloteSession";
 import { MiniTree } from "./MiniTree";
 import { SupprimerSession } from "./SupprimerSession";
 import { Thread } from "./Thread";
@@ -31,6 +33,7 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
   const color = machineColor(machines, s.machine_id);
   const parent = s.parent_id ? sessions.find((x) => x.id === s.parent_id) : undefined;
   const canSend = s.status === "waiting_input" || s.status === "error";
+  const ctx = resumeContexte(events);
 
   useEffect(() => {
     if (!events) void loadEvents(s.id);
@@ -190,6 +193,8 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
               </span>
               <span className="chip">Mode : {MODE[s.permission_mode].toLowerCase()}</span>
               <span style={{ flex: 1 }} />
+              <ChoixModele s={s} ctx={ctx} />
+              <JaugeContexte ctx={ctx} />
               <button className="btn primary" type="submit" disabled={!canSend || busy || !text.trim()}>
                 Envoyer
               </button>
@@ -225,6 +230,10 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
           <div>
             <h2>Réglages et activité</h2>
             <Activite s={s} />
+          </div>
+          <div>
+            <h2>Contexte</h2>
+            <DetailContexte ctx={ctx} />
           </div>
           <div>
             <h2>Arbre</h2>
