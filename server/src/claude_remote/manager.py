@@ -417,6 +417,36 @@ class SessionManager:
         self.bus.publish({"type": "sessions_deleted", "ids": ids})
         return ids
 
+    async def clore(self, session_id: str, compte_rendu: str, enfants: str = "clore") -> Session:
+        """Clôt une session à la main : son compte rendu entre dans son fil, ses propositions de sous-session en
+        attente sont refusées, et ses sous-sessions ouvertes sont closes aussi ou rattachées à sa parente.
+        Refusé tant qu'elle (ou une sous-session à clore) travaille ou attend un accord."""
+        session = self.get(session_id)
+        sessions = self.store.list_sessions()
+        a_clore, i = [session], 0
+        while enfants == "clore" and i < len(a_clore):
+            a_clore += [s for s in sessions if s.parent_id == a_clore[i].id and s.status is not SessionStatus.DONE]
+            i += 1
+        occupees = [s for s in a_clore if s.status in (SessionStatus.RUNNING, SessionStatus.WAITING_APPROVAL)]
+        if occupees:
+            raise SessionError(409, f"« {occupees[0].title} » est en cours : attends la fin de son tour avant de clore")
+        if enfants == "rattacher":
+            for s in sessions:
+                if s.parent_id == session.id and s.status is not SessionStatus.DONE:
+                    self._publish_session(self.store.update_session(s.id, parent_id=session.parent_id))
+        ids = {s.id for s in a_clore}
+        for approval in self.store.list_approvals(pending_only=True):
+            # Seules des propositions de sous-session peuvent attendre ici (un outil en attente garde son tour).
+            if approval.session_id in ids and self.store.decide_approval(approval.id, ApprovalDecision.DENIED):
+                payload = {"approval_id": approval.id, "decision": ApprovalDecision.DENIED.value}
+                await self._emit(approval.session_id, EventType.LAUNCH_DECISION, payload)
+        for s in reversed(a_clore):
+            texte = compte_rendu if s.id == session.id else f"Close avec « {session.title} »."
+            await self._emit(s.id, EventType.CLOTURE, {"compte_rendu": texte, "par": session.id})
+            self._set_status(s.id, SessionStatus.DONE)
+            self._inbox.pop(s.id, None)
+        return self.get(session.id)
+
     async def drain(self) -> None:
         """Attend la fin de tous les tours en cours (tests, arrêt propre)."""
         while self._tasks:

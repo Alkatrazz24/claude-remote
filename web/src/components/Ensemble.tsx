@@ -6,6 +6,7 @@ import type { Alerte, Approval, EntreeJournal, EtatMachine, Machine, Session } f
 import { ACTIVE } from "../types";
 import { libelleAccord, StatutTache, useDemanderAClaude } from "./Console";
 import { useToast } from "./bits";
+import { useEquipe } from "./Equipe";
 
 interface Supervision {
   machines: Machine[];
@@ -98,6 +99,7 @@ export function Ensemble({
   const actives = alertes.filter((a) => !a.sourdine_jusqu_a);
   const liste = aTraiter(alertes, accords, journal).slice(0, 12);
   const props = { machines, onCreated, onAlertes };
+  const [equipe] = useEquipe();
   return (
     <div className="pad">
       <div className="head" style={{ padding: 0, border: 0 }}>
@@ -192,6 +194,22 @@ export function Ensemble({
               </div>
             ) : (
               <h2>Hors cluster</h2>
+            )}
+            {srv && equipe.some((m) => m.serveur_id === srv.id) && (
+              <div className="row equipe-mini" aria-label={`Équipe Claude de ${srv.name}`}>
+                <small className="note">Équipe Claude :</small>
+                {equipe
+                  .filter((m) => m.serveur_id === srv.id)
+                  .map((m) => {
+                    const s = sessions.find((x) => x.id === m.session_id && x.status !== "done");
+                    return (
+                      <a key={m.domaine} className="chip" href={s ? `#/session/${s.id}` : `#/env/${srv.id}`}>
+                        <span className="sdot" style={{ background: s ? (ACTIVE.has(s.status) ? "var(--run)" : "var(--idle)") : "var(--line)" }} />
+                        {m.titre}
+                      </a>
+                    );
+                  })}
+              </div>
             )}
             <table className="mtable">
               <thead>

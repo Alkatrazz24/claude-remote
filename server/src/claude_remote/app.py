@@ -60,9 +60,11 @@ from .catalogue import (
     sortie_ssh,
     verifier_dossier,
 )
+from .equipe import DOMAINES, REVUE_PONYTAIL, ajouter_memoire, consignes, membre_defaut
 from .etat_claude import AccesLocalError, Action, Canal, commande_locale, commande_ssh, etat_local, lancer_local
 from .manager import SessionError, SessionManager
 from .models import (
+    DOMAINE,
     NOM_ATELIER,
     NOM_CLE,
     PLUGIN_ID,
@@ -81,6 +83,7 @@ from .models import (
     ClesLot,
     CleSsh,
     CleTexte,
+    Cloture,
     EntreeJournal,
     EtatMachine,
     Event,
@@ -93,15 +96,20 @@ from .models import (
     MachineCreate,
     MachineKind,
     MachineRole,
+    MembreEquipe,
+    MembreOuvrir,
+    MembreReglages,
     MessageCreate,
     Mesure,
     PrincipalCreate,
+    Reglages,
     ResultatInstallation,
     Services,
     Session,
     SessionCreate,
     SessionKind,
     SessionNode,
+    SessionStatus,
     Sourdine,
     Variante,
     VarianteDemande,
@@ -740,6 +748,86 @@ def create_app(
         quoi = "de sécurité" if data.securite_seulement else "des paquets"
         return _lancer(
             machine_id, f"Installer les mises à jour {quoi}", lambda: script_mises_a_jour(data.securite_seulement)
+        )
+
+    # --- équipe Claude : sessions dédiées par domaine, clôture, review ponytail --------------
+    def _membre(serveur_id: str, domaine: str) -> tuple[Machine, MembreEquipe]:
+        serveur = _machine(serveur_id)
+        if serveur.kind is not MachineKind.SERVEUR:
+            raise HTTPException(409, "l'équipe Claude vit sur un serveur")
+        connus = {(m.serveur_id, m.domaine): m for m in store.membres()}
+        return serveur, connus.get((serveur_id, domaine)) or membre_defaut(serveur_id, domaine)
+
+    @app.get("/api/equipe", dependencies=api)
+    async def get_equipe() -> list[MembreEquipe]:
+        """Pour chaque serveur, ses sessions dédiées (réseau, logiciels, monitoring, stockage)."""
+        connus = {(m.serveur_id, m.domaine): m for m in store.membres()}
+        return [
+            connus.get((srv.id, d)) or membre_defaut(srv.id, d)
+            for srv in store.list_machines()
+            if srv.kind is MachineKind.SERVEUR
+            for d in DOMAINES
+        ]
+
+    @app.put("/api/equipe/{serveur_id}/{domaine}", dependencies=api)
+    async def put_membre(
+        serveur_id: str, domaine: Annotated[str, FastPath(pattern=DOMAINE)], data: MembreReglages
+    ) -> MembreEquipe:
+        _, m = _membre(serveur_id, domaine)
+        return store.put_membre(m.model_copy(update=data.model_dump(exclude_none=True)))
+
+    @app.post("/api/equipe/{serveur_id}/{domaine}/ouvrir", dependencies=api)
+    async def ouvrir_membre(
+        serveur_id: str, domaine: Annotated[str, FastPath(pattern=DOMAINE)], data: MembreOuvrir
+    ) -> Session:
+        """Ouvre la session dédiée (ou reprend celle qui est ouverte) ; `message` lui est envoyé."""
+        serveur, m = _membre(serveur_id, domaine)
+        actuelle = store.get_session(m.session_id) if m.session_id else None
+        if actuelle is not None and actuelle.status is not SessionStatus.DONE:
+            return await manager.send(actuelle.id, data.message) if data.message else actuelle
+        membres = [serveur, *(x for x in store.list_machines() if x.parent_id == serveur.id)]
+        etats = supervision.etats if supervision else {}
+        s = await manager.create(
+            SessionCreate(
+                kind=SessionKind.INDEPENDENT,
+                machine_id=serveur.id,
+                title=f"{m.titre} · {serveur.name}",
+                prompt=data.message or DOMAINES[domaine].premier,
+                reglages=Reglages(consignes=consignes(m, serveur, membres, etats)),
+            )
+        )
+        store.put_membre(m.model_copy(update={"session_id": s.id}))
+        return s
+
+    @app.post("/api/sessions/{session_id}/clore", dependencies=api)
+    async def clore_session(session_id: str, data: Cloture) -> Session:
+        """Clôt la session (et ses sous-sessions, ou les rattache à sa parente) ; le compte rendu peut aller dans
+        la mémoire d'un membre de l'équipe Claude de son serveur."""
+        s = manager.get(session_id)
+        dedie = next((m for m in store.membres() if m.session_id == session_id), None)
+        cible = dedie.domaine if dedie else data.memoire
+        if cible:  # vérifié avant de clore : une erreur ne laisse pas la session à moitié close
+            m = store.get_machine(s.machine_id)
+            serveur_id = (
+                dedie.serveur_id if dedie else (m.id if m and m.kind is MachineKind.SERVEUR else m and m.parent_id)
+            )
+            if not serveur_id:
+                raise HTTPException(
+                    409, "cette session ne tourne pas dans un cluster : pas d'équipe où garder le compte rendu"
+                )
+            _, membre = _membre(serveur_id, cible)
+        close = await manager.clore(session_id, data.compte_rendu, data.enfants)
+        if cible and data.compte_rendu.strip():
+            memoire = ajouter_memoire(membre.memoire, close.updated_at or "", s.title, data.compte_rendu)
+            store.put_membre(membre.model_copy(update={"memoire": memoire}))
+        return close
+
+    @app.post("/api/sessions/{session_id}/review", status_code=201, dependencies=api)
+    async def review_session(session_id: str) -> Session:
+        """Une review ponytail de la session : un fork qui relit tout ce qu'elle a fait, sans rien modifier."""
+        s = manager.get(session_id)
+        return await manager.fork(
+            session_id, ForkCreate(title=f"Review ponytail · {s.title}"[:120], prompt=REVUE_PONYTAIL)
         )
 
     @app.get("/api/sessions", dependencies=api)

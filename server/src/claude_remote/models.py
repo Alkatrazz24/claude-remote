@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any
+from typing import Annotated, Any
 
 from pydantic import BaseModel, Field
 
@@ -54,6 +54,7 @@ class EventType(StrEnum):
     LAUNCH_DECISION = "launch_decision"  # décision de l'utilisateur sur une proposition
     PERMISSION_REQUEST = "permission_request"  # un outil attend l'accord de l'utilisateur (jalon 5)
     PERMISSION_DECISION = "permission_decision"  # sa réponse : autorisé ou refusé
+    CLOTURE = "cloture"  # la personne a clos la session, avec son compte rendu
 
 
 # Une destination SSH (`utilisateur@hôte`, `hôte`, `utilisateur@hôte:port` pour un rebond) : ni espace, ni
@@ -280,6 +281,39 @@ class EntreeJournal(BaseModel):
 
 class ActionMiseAJour(BaseModel):
     securite_seulement: bool = False
+
+
+# Équipe Claude d'un serveur : une session dédiée par domaine, avec ses skills, son contexte et sa mémoire.
+DOMAINE = r"^(reseau|logiciels|monitoring|stockage)$"
+SKILL = r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$"
+
+
+class MembreEquipe(BaseModel):
+    serveur_id: str
+    domaine: str
+    titre: str
+    session_id: str | None = None  # la session dédiée ouverte (la dernière), s'il y en a une
+    skills: list[str] = Field(default_factory=list)
+    contexte: str = ""
+    memoire: str = ""
+
+
+class MembreReglages(BaseModel):
+    skills: list[Annotated[str, Field(pattern=SKILL)]] | None = Field(default=None, max_length=30)
+    contexte: str | None = Field(default=None, max_length=10_000)
+    memoire: str | None = Field(default=None, max_length=20_000)
+
+
+class MembreOuvrir(BaseModel):
+    message: str | None = Field(default=None, max_length=20_000)
+
+
+class Cloture(BaseModel):
+    """Clore une session : son compte rendu, et ce que deviennent ses sous-sessions encore ouvertes."""
+
+    compte_rendu: str = Field(default="", max_length=20_000)
+    enfants: str = Field(default="clore", pattern=r"^(clore|rattacher)$")  # rattacher : à la session parente
+    memoire: str | None = Field(default=None, pattern=DOMAINE)  # ajouter le compte rendu à ce membre de l'équipe
 
 
 # Atelier d'un serveur : ses agents, ses skills et sa documentation Claude Code (dans son ~/.claude).

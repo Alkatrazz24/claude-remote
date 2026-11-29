@@ -7,6 +7,7 @@ import { Activite } from "./Activite";
 import { MiniTree } from "./MiniTree";
 import { SupprimerSession } from "./SupprimerSession";
 import { Thread } from "./Thread";
+import { Cloturer, RemarquesReview } from "./Equipe";
 
 interface Props {
   session: Session;
@@ -24,6 +25,7 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
   const [text, setText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cloture, setCloture] = useState(false);
   const bottom = useRef<HTMLDivElement>(null);
   const machine = machines.find((m) => m.id === s.machine_id);
   const color = machineColor(machines, s.machine_id);
@@ -75,6 +77,18 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
     }
   }
 
+  async function review() {
+    try {
+      const r = await api.review(s.id);
+      toast("Review ponytail lancée");
+      onCreated(r);
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  }
+  const estReview = s.kind === "fork" && s.title.startsWith("Review ponytail");
+  const occupee = s.status === "running" || s.status === "waiting_approval";
+
   const origin =
     s.kind === "fork" && parent
       ? `Fork de « ${parent.title} »${s.fork_point != null ? ` à l'étape ${s.fork_point}` : ""} · l'historique jusque-là est copié, la suite est indépendante.`
@@ -95,7 +109,24 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
         </div>
         <div className="row">
           <Pill status={s.status} />
+          {!estReview && (
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => void review()}
+              disabled={!s.sdk_session_id || occupee}
+              title="Un fork relit tout ce que la session a fait, sans rien modifier"
+            >
+              ◆ Review ponytail
+            </button>
+          )}
+          {s.status !== "done" && (
+            <button type="button" className="btn small" onClick={() => setCloture(true)} disabled={occupee}>
+              Clore…
+            </button>
+          )}
         </div>
+        {cloture && <Cloturer s={s} sessions={sessions} onClose={() => setCloture(false)} />}
       </div>
       <div className="sess">
         <div className="chat">
@@ -118,6 +149,7 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
                 onDecide={decide}
               />
             )}
+            {estReview && events && <RemarquesReview s={s} events={events} relue={parent} />}
             {events?.length === 0 && s.kind === "fork" && (
               <p className="note">Écris ci-dessous pour poursuivre cette branche.</p>
             )}
