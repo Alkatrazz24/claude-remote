@@ -11,6 +11,7 @@ export const DOMAINES: Record<Domaine, string> = {
   logiciels: "les paquets, versions et mises à jour",
   monitoring: "la santé : charge, services en échec, journaux",
   stockage: "disques, RAID, partages et sauvegardes",
+  graphe: "le graphe graphify : dépendances, chemins, ce qui manque de doc",
 };
 
 /** Un tiroir au-dessus de tout : rendu dans <body>, hors de l'écran animé qui le décalerait. */

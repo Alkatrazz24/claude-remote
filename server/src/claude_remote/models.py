@@ -284,7 +284,7 @@ class ActionMiseAJour(BaseModel):
 
 
 # Équipe Claude d'un serveur : une session dédiée par domaine, avec ses skills, son contexte et sa mémoire.
-DOMAINE = r"^(reseau|logiciels|monitoring|stockage)$"
+DOMAINE = r"^(reseau|logiciels|monitoring|stockage|graphe)$"
 SKILL = r"^[A-Za-z0-9][A-Za-z0-9:_-]{0,63}$"
 
 

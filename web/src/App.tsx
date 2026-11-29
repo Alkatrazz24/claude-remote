@@ -97,7 +97,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }

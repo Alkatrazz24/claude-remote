@@ -32,6 +32,7 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
         reseau: "Réseau",
         logiciels: "Logiciels",
         services: "Services",
+        graphe: "Graphe",
         machines: "Machines",
         atelier: "Atelier",
       };
@@ -123,7 +124,11 @@ export function choixPalette(machines: Machine[], sessions: Session[]): Choix[] 
   ];
   const mach = machines.flatMap((m): Choix[] => {
     const out: Choix[] = [];
-    if (m.kind === "serveur") out.push({ id: `e-${m.id}`, label: m.name, aide: "cluster", href: `#/env/${m.id}` });
+    if (m.kind === "serveur")
+      out.push(
+        { id: `e-${m.id}`, label: m.name, aide: "cluster", href: `#/env/${m.id}` },
+        { id: `g-${m.id}`, label: `Graphe de ${m.name}`, aide: "cluster", href: `#/env/${m.id}/graphe` },
+      );
     if (m.ssh_target) {
       out.push({ id: `m-${m.id}`, label: m.name, aide: "machine", href: `#/machine/${m.id}` });
       out.push({ id: `t-${m.id}`, label: `Terminal sur ${m.name}`, aide: "terminal", href: `#/terminal/${m.id}` });
