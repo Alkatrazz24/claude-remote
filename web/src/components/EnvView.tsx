@@ -6,11 +6,16 @@ import { BoutonsService } from "./Actions";
 import { LogicielsTab, ReseauTab, TableauTab } from "./ClusterTabs";
 import { DemanderAuMembre, EquipeClaude, useEquipe } from "./Equipe";
 import { FicheDoc } from "./FicheDoc";
+import { TachesTab } from "./TachesTab";
+import { ArbreSessions } from "./TreeView";
+import { envDeSession } from "../tree";
 import { useToast } from "./bits";
 
-export type EnvTab = "tableau" | "reseau" | "logiciels" | "services" | "graphe" | "machines" | "atelier";
+export type EnvTab = "tableau" | "taches" | "sessions" | "reseau" | "logiciels" | "services" | "graphe" | "machines" | "atelier";
 export const ENV_TABS: [EnvTab, string][] = [
   ["tableau", "Tableau de bord"],
+  ["taches", "Tâches"],
+  ["sessions", "Arbre des sessions"],
   ["reseau", "Réseau"],
   ["logiciels", "Logiciels"],
   ["services", "Services et vérifications"],
@@ -25,12 +30,14 @@ interface Props {
   sessions: Session[];
   tab: EnvTab;
   onCreated: (s: Session) => void;
+  onDeleted?: (ids: string[]) => void;
   etats?: Record<string, EtatMachine>;
   alertes?: Alerte[];
+  reducedMotion?: boolean;
 }
 
 /** L'environnement d'un serveur : lui et ses nœuds, ce qui y tourne, et ce que Claude y trouve. */
-export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {}, alertes = [] }: Props) {
+export function EnvView({ serveur, machines, sessions, tab, onCreated, onDeleted, etats = {}, alertes = [], reducedMotion }: Props) {
   const membres = [serveur, ...machines.filter((m) => m.parent_id === serveur.id)];
   const base = `#/env/${serveur.id}`;
   const [equipe, relireEquipe] = useEquipe();
@@ -68,6 +75,16 @@ export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {
           <EquipeClaude serveurId={serveur.id} membres={equipe} sessions={sessions} onCreated={onCreated} onChanged={relireEquipe} />
           <TableauTab membres={membres} etats={etats} alertes={alertes} />
         </>
+      )}
+      {tab === "taches" && <TachesTab serveur={serveur} membres={membres} sessions={sessions} />}
+      {tab === "sessions" && (
+        <ArbreSessions
+          sessions={sessions.filter((s) => envDeSession(s, machines) === serveur.id)}
+          machines={machines}
+          onCreated={onCreated}
+          onDeleted={onDeleted}
+          reducedMotion={reducedMotion}
+        />
       )}
       {tab === "reseau" && demander("reseau", "Réseau")}
       {tab === "reseau" && <ReseauTab membres={membres} etats={etats} alertes={alertes} />}

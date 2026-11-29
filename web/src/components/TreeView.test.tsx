@@ -27,3 +27,25 @@ test("sans session, l'arbre invite à en démarrer une", () => {
   render(<TreeView sessions={[]} machines={machines} onCreated={() => {}} reducedMotion />);
   expect(screen.getByRole("link", { name: /Démarre la première/ })).toHaveAttribute("href", "#/nouvelle");
 });
+
+test("l'arbre se filtre par environnement", async () => {
+  const ms = [
+    ...machines,
+    { id: "a", name: "cluster-a", role: "relay", kind: "serveur" },
+    { id: "n", name: "nas-1", role: "relay", kind: "noeud", parent_id: "a" },
+  ] as typeof machines;
+  const sessions = [
+    session({ id: "p", title: "Principale", kind: "principal" }),
+    session({ id: "r", title: "RAID", kind: "sub", parent_id: "p", machine_id: "n" }),
+  ];
+  render(
+    <ToastProvider>
+      <TreeView sessions={sessions} machines={ms} onCreated={() => {}} reducedMotion />
+    </ToastProvider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: /cluster-a/ }));
+  expect(screen.getByRole("button", { name: /RAID/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Principale/ })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: /Hors environnement/ }));
+  expect(screen.queryByRole("button", { name: /RAID/ })).toBeNull();
+});

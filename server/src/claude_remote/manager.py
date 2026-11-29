@@ -138,7 +138,8 @@ class SessionManager:
         return roots
 
     # --- création -------------------------------------------------------------------
-    async def create(self, data: SessionCreate) -> Session:
+    async def create(self, data: SessionCreate, tache_id: str | None = None) -> Session:
+        """`tache_id` : la session est une exécution de cette tâche d'environnement."""
         machine = self.store.get_machine(data.machine_id)
         if machine is None:
             raise SessionError(404, f"machine inconnue : {data.machine_id}")
@@ -168,6 +169,7 @@ class SessionManager:
                 status=SessionStatus.WAITING_INPUT,
                 runs_on=runs_on,
                 reglages=data.reglages,
+                tache_id=tache_id,
                 created_at=now(),
             )
         )

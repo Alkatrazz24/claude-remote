@@ -97,7 +97,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route === "cles" ? "parametres/securite/cles" : route; // l'ancienne adresse des clés SSH
-  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|parametres\/securite(\/(diagnostic|cles))?|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+|\/documentation)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|parametres\/securite(\/(diagnostic|cles))?|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|taches|sessions|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+|\/documentation)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -130,8 +130,10 @@ export function App() {
         sessions={sessions}
         tab={tab as EnvTab}
         onCreated={onCreated}
+        onDeleted={onDeleted}
         etats={state.etats}
         alertes={state.alertes}
+        reducedMotion={reducedMotion}
       />
     ) : (
       <p className="empty">Serveur introuvable.</p>

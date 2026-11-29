@@ -72,6 +72,8 @@ export interface Session {
   /** Machine où tourne Claude quand ce n'est pas la machine visée : le serveur d'un nœud, qui agit par SSH. */
   runs_on?: string | null;
   reglages?: Reglages;
+  /** La tâche d'environnement dont cette session est une exécution. */
+  tache_id?: string | null;
   created_at: string;
   updated_at: string | null;
 }
@@ -393,3 +395,29 @@ export interface Securite {
   agent: string;
   skills: string[];
 }
+
+/** Catégories d'une tâche qui ont un comportement ; toute autre (choisie par la personne) se lance à la main. */
+export type CategorieConnue = "maintenant" | "repetitive" | "attente";
+
+export interface Tache {
+  id: string;
+  serveur_id: string;
+  machine_id: string;
+  titre: string;
+  consigne: string;
+  categorie: string;
+  intervalle_min: number | null;
+  actif: boolean;
+  model: string | null;
+  effort: string | null;
+  prochaine: string | null;
+  creee_le: string;
+}
+
+export interface TacheVue extends Tache {
+  /** Les plus récentes d'abord. */
+  executions: { session_id: string; status: SessionStatus; created_at: string; tokens: number }[];
+  tokens: number;
+}
+
+export type TacheCreate = Pick<Tache, "machine_id" | "titre" | "consigne" | "categorie" | "intervalle_min" | "model" | "effort">;

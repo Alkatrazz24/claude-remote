@@ -37,13 +37,13 @@ export function Confirmer({
   );
 }
 
-/** Lance une action suivie dans le journal ; le résultat arrive dans les tâches en bas de l'écran. */
+/** Lance une action suivie dans le journal ; le résultat arrive dans les actions en bas de l'écran. */
 export function useAction() {
   const toast = useToast();
   return async (lancer: () => Promise<EntreeJournal>) => {
     try {
       const e = await lancer();
-      toast(`${e.action} : lancé, suivi dans les tâches`);
+      toast(`${e.action} : lancé, suivi dans les actions en bas`);
     } catch (err) {
       toast((err as Error).message);
     }

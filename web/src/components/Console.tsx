@@ -7,7 +7,7 @@ import { describeInput } from "./Thread";
 import { useToast } from "./bits";
 
 /* La coquille de la console : barre du haut (fil d'Ariane, recherche Ctrl K, demandes à valider),
-   palette de commandes, tiroir des demandes à valider et journal des tâches en bas de l'écran. */
+   palette de commandes, tiroir des demandes à valider et journal des actions en bas de l'écran. */
 
 export interface Miette {
   label: string;
@@ -30,6 +30,8 @@ export function miettes(route: string, machines: Machine[], sessions: Session[])
       const out: Miette[] = [racine, { label: nom(id), href: `#/env/${id}` }];
       const onglets: Record<string, string> = {
         tableau: "Tableau de bord",
+        taches: "Tâches",
+        sessions: "Arbre des sessions",
         reseau: "Réseau",
         logiciels: "Logiciels",
         services: "Services",
@@ -302,7 +304,7 @@ export function StatutTache({ statut }: { statut: EntreeJournal["statut"] }) {
   return <span className={`pill ${c}`}>{t}</span>;
 }
 
-/** Le journal des tâches, en bas de l'écran : les actions en cours et les dernières finies. */
+/** Le journal des actions, en bas de l'écran : les actions en cours et les dernières finies. */
 export function Taches({ journal, machines }: { journal: EntreeJournal[]; machines: Machine[] }) {
   const [ouvert, setOuvert] = useState(false);
   const [detail, setDetail] = useState<number | null>(null);
@@ -316,9 +318,9 @@ export function Taches({ journal, machines }: { journal: EntreeJournal[]; machin
   const nom = (id: string) => machines.find((m) => m.id === id)?.name ?? id;
   const choisie = journal.find((e) => e.id === detail);
   return (
-    <section className={`tray${ouvert ? " open" : ""}`} aria-label="Tâches">
+    <section className={`tray${ouvert ? " open" : ""}`} aria-label="Actions">
       <button type="button" className="tray-h" onClick={() => setOuvert((o) => !o)} aria-expanded={ouvert}>
-        <b>Tâches</b>
+        <b>Actions</b>
         {enCours > 0 && <span className="pill s-run">{enCours} en cours</span>}
         {echecs > 0 && <span className="pill s-err">{echecs} en échec</span>}
         {journal[0] && (
