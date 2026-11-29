@@ -155,7 +155,10 @@ test("la console : vue d'ensemble relevée, Ctrl K, sourdine et demandes à vali
   // En démo, worker-1 est relevé (lectures inventées) dès le démarrage du serveur.
   await expect(page.locator(".mtable").getByText("worker-1")).toBeVisible();
   await expect(page.getByText("4/4")).toBeVisible();
-  await expect(page.locator(".triage").filter({ hasText: "mise(s) à jour de sécurité sur worker-1" })).toBeVisible();
+  // Le même paquet à mettre à jour sur plusieurs machines tient en une seule ligne.
+  const secu = page.locator(".triage").filter({ hasText: "Mises à jour de sécurité" });
+  await expect(secu).toHaveCount(1);
+  await expect(secu.getByRole("link", { name: "worker-1" })).toBeVisible();
 
   await page.keyboard.press("Control+k");
   await page.getByLabel("Rechercher").fill("alertes");

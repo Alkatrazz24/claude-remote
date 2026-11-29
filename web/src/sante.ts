@@ -23,21 +23,56 @@ export const COULEUR_SANTE: Record<Sante, string> = {
   inconnu: "var(--idle)",
 };
 
-/** Ce qui demande la personne maintenant : alertes actives, demandes d'accord, actions en échec récentes. */
+/** Le genre d'une alerte, sans la machine : « securite », « redemarrage », « echec:nginx », « disque:/data »… */
+export function genreAlerte(a: Alerte): string {
+  const i = a.id.indexOf(":");
+  return i < 0 ? a.id : a.id.slice(i + 1);
+}
+
+/** Regroupe le même problème vu sur plusieurs machines (openssl à mettre à jour partout : une seule ligne). */
+export function grouper(alertes: Alerte[]): Alerte[][] {
+  const groupes = new Map<string, Alerte[]>();
+  for (const a of alertes) {
+    const cle = `${genreAlerte(a)}|${a.gravite}|${a.detail}`;
+    groupes.set(cle, [...(groupes.get(cle) ?? []), a]);
+  }
+  return [...groupes.values()];
+}
+
+/** Titre d'un groupe : celui de l'alerte si elle est seule, sinon le problème sans le nom de la machine. */
+export function titreGroupe(groupe: Alerte[]): string {
+  const [a] = groupe;
+  if (!a) return "";
+  if (groupe.length === 1) return a.titre;
+  const [genre = "", objet = ""] = genreAlerte(a).split(/:(.*)/);
+  const titres: Record<string, string> = {
+    securite: "Mises à jour de sécurité",
+    redemarrage: "Redémarrage requis",
+    injoignable: "Machines injoignables",
+    echec: `${objet} en échec`,
+    disque: `Disque ${objet} presque plein`,
+  };
+  return titres[genre] ?? a.titre;
+}
+
+/** Ce qui demande la personne maintenant : alertes actives (groupées), demandes d'accord, actions en échec récentes. */
 export type ATraiter =
-  | { genre: "alerte"; alerte: Alerte }
+  | { genre: "alerte"; alertes: Alerte[] }
   | { genre: "accord"; approval: Approval }
   | { genre: "echec"; entree: EntreeJournal };
 
 export function aTraiter(alertes: Alerte[], accords: Approval[], journal: EntreeJournal[], maintenant = Date.now()): ATraiter[] {
   const jour = 24 * 3600 * 1000;
+  const actives = alertes.filter((a) => !a.sourdine_jusqu_a);
+  const groupes = (crit: boolean) =>
+    grouper(actives.filter((a) => (a.gravite === "crit") === crit)).map((g) => ({ genre: "alerte" as const, alertes: g }));
   return [
-    ...alertes.filter((a) => !a.sourdine_jusqu_a && a.gravite === "crit").map((alerte) => ({ genre: "alerte" as const, alerte })),
+    ...groupes(true),
     ...accords.map((approval) => ({ genre: "accord" as const, approval })),
     ...journal
       .filter((e) => e.statut === "erreur" && maintenant - Date.parse(e.ts) < jour)
       .map((entree) => ({ genre: "echec" as const, entree })),
-    ...alertes.filter((a) => !a.sourdine_jusqu_a && a.gravite !== "crit").map((alerte) => ({ genre: "alerte" as const, alerte })),
+    ...groupes(false),
   ];
 }
 

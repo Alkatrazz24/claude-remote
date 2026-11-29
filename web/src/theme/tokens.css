@@ -1,26 +1,29 @@
 /* Tokens de l'interface : couleurs, typographie, formes, ombres et mouvement.
    Toute couleur ou durée de l'app passe par une de ces variables, jamais par une valeur en dur.
    Le thème sombre suit le système, sauf si <html data-theme="light|dark"> force un choix. */
+/* Inspiration : Linear (gris neutres, un seul accent, lignes fines), Warp (listes d'état), Beszel (graphes). */
 :root {
   /* surfaces et texte */
-  --bg: #f2f4f8; --panel: #ffffff; --panel-2: #eaeef4; --line: #d3dae5; --fg: #152031; --muted: #5a6779;
-  --accent: #2552b8; --accent-fg: #ffffff; --accent-soft: #e0e8f9;
+  --bg: #f4f4f5; --panel: #ffffff; --panel-2: #f4f4f6; --line: #e4e4e8; --line-2: #ececef; --fg: #18181b; --muted: #6b6b76;
+  --accent: #5b5fd6; --accent-fg: #ffffff; --accent-soft: #ececfb; --hover: rgba(24, 24, 27, .045);
   /* états */
-  --ok: #1d7f55; --warn: #a86400; --crit: #b3261e; --run: #2552b8; --idle: #7d8797;
-  --ok-bg: #dff3e9; --warn-bg: #fbefd9; --crit-bg: #fbe4e1; --run-bg: #e0e8f9; --idle-bg: #eceff3;
+  --ok: #16a26a; --warn: #c27a06; --crit: #d6342c; --run: #5b5fd6; --idle: #9a9aa5;
+  --ok-bg: #e5f6ee; --warn-bg: #fbf1de; --crit-bg: #fce8e6; --run-bg: #ececfb; --idle-bg: #f0f0f2;
+  /* séries des graphes (Beszel) : CPU, mémoire, disque, réseau, GPU */
+  --g-cpu: #5b8def; --g-ram: #a46ee8; --g-disque: #e0912f; --g-rx: #16a26a; --g-tx: #3cb6c9; --g-gpu: #e05d8f;
   /* une couleur par machine ou par serveur */
   --m1: #127a86; --m2: #7a4fc2; --m3: #b0531c; --m4: #4a7a1f;
   /* terminal et journaux : toujours sombres */
-  --term-bg: #0f1520; --term-fg: #d6e2f0; --term-dim: #7f8ea3; --term-ok: #6fd3a0;
+  --term-bg: #0d0e10; --term-fg: #d8dae0; --term-dim: #80838c; --term-ok: #6fd3a0;
   /* ombres */
-  --shadow-1: 0 1px 2px rgba(21, 32, 49, .06), 0 1px 1px rgba(21, 32, 49, .04);
-  --shadow-2: 0 10px 30px rgba(21, 32, 49, .12), 0 2px 6px rgba(21, 32, 49, .06);
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .05);
+  --shadow-2: 0 16px 40px rgba(0, 0, 0, .14), 0 2px 6px rgba(0, 0, 0, .06);
   /* typographie */
-  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", system-ui, sans-serif;
-  --f-sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-display: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --f-sans: "Inter Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
   --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Consolas, monospace;
   /* formes */
-  --r-1: 6px; --r-2: 10px; --r-3: 14px;
+  --r-1: 5px; --r-2: 8px; --r-3: 12px;
   /* mouvement */
   --dur-micro: 120ms;   /* appui, survol */
   --dur-state: 200ms;   /* pastilles, interrupteurs, couleurs */
@@ -32,21 +35,23 @@
   --stagger: 45ms;      /* décalage entre éléments d'une liste qui entre */
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
-  --bg: #0e131b; --panel: #151c27; --panel-2: #1c2533; --line: #2b3647; --fg: #e3e9f2; --muted: #93a0b3;
-  --accent: #7ea2f0; --accent-fg: #0e131b; --accent-soft: #1f2c47;
-  --ok: #5fc79f; --warn: #e5a74a; --crit: #f08a82; --run: #7ea2f0; --idle: #7b8596;
-  --ok-bg: #15302a; --warn-bg: #3a2c14; --crit-bg: #3d1b1a; --run-bg: #1f2c47; --idle-bg: #232a35;
+  --bg: #0a0a0c; --panel: #111113; --panel-2: #18181b; --line: #26262b; --line-2: #1e1e22; --fg: #ededf0; --muted: #8b8b96;
+  --accent: #8286f0; --accent-fg: #0a0a0c; --accent-soft: #1d1e33; --hover: rgba(255, 255, 255, .045);
+  --ok: #3ccf8e; --warn: #f0a63c; --crit: #f26d64; --run: #8286f0; --idle: #6e6e78;
+  --ok-bg: #11261c; --warn-bg: #2b2111; --crit-bg: #2e1513; --run-bg: #1d1e33; --idle-bg: #1c1c20;
+  --g-cpu: #6c9cff; --g-ram: #b88cff; --g-disque: #f2a54a; --g-rx: #3ccf8e; --g-tx: #4fd0e0; --g-gpu: #ff7aa8;
   --m1: #3fb8c4; --m2: #b99af0; --m3: #ec9a62; --m4: #8cc152;
-  --term-bg: #0a0e15;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 14px 40px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
+  --term-bg: #08080a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4); --shadow-2: 0 18px 50px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   color-scheme: dark } }
 :root[data-theme="dark"] {
-  --bg: #0e131b; --panel: #151c27; --panel-2: #1c2533; --line: #2b3647; --fg: #e3e9f2; --muted: #93a0b3;
-  --accent: #7ea2f0; --accent-fg: #0e131b; --accent-soft: #1f2c47;
-  --ok: #5fc79f; --warn: #e5a74a; --crit: #f08a82; --run: #7ea2f0; --idle: #7b8596;
-  --ok-bg: #15302a; --warn-bg: #3a2c14; --crit-bg: #3d1b1a; --run-bg: #1f2c47; --idle-bg: #232a35;
+  --bg: #0a0a0c; --panel: #111113; --panel-2: #18181b; --line: #26262b; --line-2: #1e1e22; --fg: #ededf0; --muted: #8b8b96;
+  --accent: #8286f0; --accent-fg: #0a0a0c; --accent-soft: #1d1e33; --hover: rgba(255, 255, 255, .045);
+  --ok: #3ccf8e; --warn: #f0a63c; --crit: #f26d64; --run: #8286f0; --idle: #6e6e78;
+  --ok-bg: #11261c; --warn-bg: #2b2111; --crit-bg: #2e1513; --run-bg: #1d1e33; --idle-bg: #1c1c20;
+  --g-cpu: #6c9cff; --g-ram: #b88cff; --g-disque: #f2a54a; --g-rx: #3ccf8e; --g-tx: #4fd0e0; --g-gpu: #ff7aa8;
   --m1: #3fb8c4; --m2: #b99af0; --m3: #ec9a62; --m4: #8cc152;
-  --term-bg: #0a0e15;
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, .3); --shadow-2: 0 14px 40px rgba(0, 0, 0, .45), 0 2px 6px rgba(0, 0, 0, .3);
+  --term-bg: #08080a;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, .4); --shadow-2: 0 18px 50px rgba(0, 0, 0, .6), 0 2px 6px rgba(0, 0, 0, .4);
   color-scheme: dark }
 :root[data-theme="light"] { color-scheme: light }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { hhmm } from "../labels";
+import { titreGroupe } from "../sante";
 import type { Alerte, Approval, EntreeJournal, Machine, Session } from "../types";
 import { describeInput } from "./Thread";
 import { useToast } from "./bits";
@@ -358,15 +359,22 @@ export function Taches({ journal, machines }: { journal: EntreeJournal[]; machin
 export function useDemanderAClaude(machines: Machine[], onCreated: (s: Session) => void) {
   const toast = useToast();
   return useCallback(
-    async (a: Alerte) => {
-      const m = machines.find((x) => x.id === a.machine_id);
+    async (groupe: Alerte[]) => {
+      const [a] = groupe;
+      if (!a) return;
+      const nom = (id: string) => machines.find((x) => x.id === id)?.name ?? id;
+      // Plusieurs machines d'un même cluster : la session tourne sur leur serveur, qui les joint en SSH.
+      const parents = new Set(groupe.map((x) => machines.find((m) => m.id === x.machine_id)?.parent_id ?? x.machine_id));
+      const [seul] = parents;
+      const cible = groupe.length > 1 && parents.size === 1 && seul && machines.some((m) => m.id === seul) ? seul : a.machine_id;
+      const sur = groupe.length > 1 ? groupe.map((x) => nom(x.machine_id)).join(", ") : nom(a.machine_id);
       try {
         const s = await api.create({
           kind: "independent",
-          machine_id: a.machine_id,
-          title: a.titre,
+          machine_id: cible,
+          title: groupe.length > 1 ? `${titreGroupe(groupe)} (${groupe.length} machines)` : a.titre,
           prompt:
-            `Alerte sur ${m?.name ?? a.machine_id} : ${a.titre}${a.detail ? ` (${a.detail})` : ""}.\n` +
+            `Alerte sur ${sur} : ${groupe.length > 1 ? titreGroupe(groupe) : a.titre}${a.detail ? ` (${a.detail})` : ""}.\n` +
             "Regarde ce qui se passe, explique la cause en quelques lignes et propose une correction. " +
             "Ne modifie rien sans mon accord.",
         });

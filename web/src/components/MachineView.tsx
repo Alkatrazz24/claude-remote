@@ -2,70 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import { api } from "../api";
 import { hhmm } from "../labels";
 import { COULEUR_SANTE, duree, ilYa, octets, sante } from "../sante";
-import type { Alerte, EntreeJournal, EtatMachine, Machine, Mesure, Session } from "../types";
+import type { Alerte, EntreeJournal, EtatMachine, Machine, Session } from "../types";
 import { ACTIVE } from "../types";
 import { BoutonsService, Confirmer, useAction } from "./Actions";
 import { StatutTache } from "./Console";
 import { LigneAlerte } from "./Ensemble";
 import { FicheDoc } from "./FicheDoc";
+import { Historique, useMesures, type Periode } from "./Graphes";
 import { Pill, useToast } from "./bits";
-
-type Periode = "1h" | "24h" | "7j";
-const SERIES: { cle: "cpu" | "ram" | "disque"; label: string; couleur: string }[] = [
-  { cle: "cpu", label: "CPU", couleur: "var(--m1)" },
-  { cle: "ram", label: "Mémoire", couleur: "var(--m2)" },
-  { cle: "disque", label: "Disque", couleur: "var(--m3)" },
-];
-
-/** L'historique d'une machine : CPU, mémoire et disque en %, avec la valeur sous la souris. */
-export function Historique({ mesures }: { mesures: Mesure[] }) {
-  const [survol, setSurvol] = useState<number | null>(null);
-  const L = 600;
-  const H = 120;
-  if (mesures.length < 2) return <p className="note">Pas encore assez de relevés (un par minute).</p>;
-  const x = (i: number) => (i / (mesures.length - 1)) * L;
-  const y = (v: number) => H - (Math.min(100, Math.max(0, v)) / 100) * H;
-  const m = survol === null ? null : mesures[survol];
-  return (
-    <div className="histo">
-      <svg
-        viewBox={`0 0 ${L} ${H}`}
-        preserveAspectRatio="none"
-        role="img"
-        aria-label="Historique CPU, mémoire et disque"
-        onMouseMove={(e) => {
-          const r = e.currentTarget.getBoundingClientRect();
-          setSurvol(Math.round(((e.clientX - r.left) / r.width) * (mesures.length - 1)));
-        }}
-        onMouseLeave={() => setSurvol(null)}
-      >
-        {[25, 50, 75].map((v) => (
-          <line key={v} x1={0} x2={L} y1={y(v)} y2={y(v)} className="grid-l" />
-        ))}
-        {SERIES.map((s) => (
-          <polyline
-            key={s.cle}
-            fill="none"
-            stroke={s.couleur}
-            strokeWidth={1.6}
-            vectorEffect="non-scaling-stroke"
-            points={mesures.map((p, i) => `${x(i)},${y(p[s.cle])}`).join(" ")}
-          />
-        ))}
-        {survol !== null && <line x1={x(survol)} x2={x(survol)} y1={0} y2={H} className="curseur" />}
-      </svg>
-      <div className="legend">
-        {SERIES.map((s) => (
-          <span key={s.cle}>
-            <span className="mdot" style={{ background: s.couleur, display: "inline-block", marginRight: 6 }} />
-            {s.label} {m ? <b className="mono">{Math.round(m[s.cle])} %</b> : null}
-          </span>
-        ))}
-        <span className="mono">{m ? hhmm(m.ts) : `${hhmm(mesures[0]?.ts)} → ${hhmm(mesures[mesures.length - 1]?.ts)}`}</span>
-      </div>
-    </div>
-  );
-}
 
 function Journaux({ machineId, unite }: { machineId: string; unite: string }) {
   const [u, setU] = useState(unite);
@@ -131,22 +75,12 @@ export function MachineView({
   onAlertes: () => void;
 }) {
   const [periode, setPeriode] = useState<Periode>("1h");
-  const [mesures, setMesures] = useState<Mesure[]>([]);
   const [heure, setHeure] = useState("03:00");
   const agir = useAction();
   const toast = useToast();
   const s = etat?.systeme;
   const lu = etat?.lu_le;
-  useEffect(() => {
-    let vivant = true;
-    api.mesures(machine.id, periode).then(
-      (m) => vivant && setMesures(m),
-      () => vivant && setMesures([]),
-    );
-    return () => {
-      vivant = false;
-    };
-  }, [machine.id, periode, lu]); // relu à chaque nouveau relevé
+  const mesures = useMesures(machine.id, periode, lu); // relu à chaque nouveau relevé
   const sesAlertes = alertes.filter((a) => a.machine_id === machine.id);
   const sesActions = journal.filter((e) => e.machine_id === machine.id).slice(0, 10);
   const sesSessions = sessions.filter((x) => x.machine_id === machine.id || x.runs_on === machine.id);
@@ -238,7 +172,7 @@ export function MachineView({
           {sesAlertes.length > 0 && (
             <ul className="triages">
               {sesAlertes.map((a) => (
-                <LigneAlerte key={a.id} a={a} machines={machines} onCreated={onCreated} onAlertes={onAlertes} />
+                <LigneAlerte key={a.id} groupe={[a]} machines={machines} onCreated={onCreated} onAlertes={onAlertes} />
               ))}
             </ul>
           )}
@@ -246,9 +180,9 @@ export function MachineView({
           <section className="bloc">
             <div className="row" style={{ justifyContent: "space-between" }}>
               <h2>Historique</h2>
-              <span className="row" role="group" aria-label="Période">
+              <span className="seg-p" role="group" aria-label="Période">
                 {(["1h", "24h", "7j"] as const).map((p) => (
-                  <button key={p} type="button" className={`btn small${p === periode ? " primary" : ""}`} onClick={() => setPeriode(p)}>
+                  <button key={p} type="button" aria-pressed={p === periode} onClick={() => setPeriode(p)}>
                     {p}
                   </button>
                 ))}

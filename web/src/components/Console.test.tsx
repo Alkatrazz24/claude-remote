@@ -64,8 +64,32 @@ test("vue d'ensemble : machines du cluster, alerte à traiter, Demander à Claud
   );
   expect(screen.getByText("1/2")).toBeInTheDocument(); // le poste n'est pas compté
   expect(screen.getByText("· injoignable")).toBeInTheDocument();
-  expect(screen.getByTitle("CPU 12 %")).toBeInTheDocument();
+  expect(screen.getByTitle("CPU 12 % (dernière heure)")).toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Demander à Claude" }));
   expect(cree.mock.calls[0]![0]).toMatchObject({ kind: "independent", machine_id: "gpu-1", title: "alerte gpu-1:injoignable" });
   expect(onCreated).toHaveBeenCalled();
+});
+
+test("à traiter : le même problème sur deux nœuds tient en une ligne, Claude part du serveur", async () => {
+  const cree = vi.spyOn(api, "create").mockResolvedValue(session({ id: "n" }));
+  const gpu2 = { ...gpu, id: "gpu-2", name: "gpu-2" };
+  const sec = (m: string) => ({ ...alerte(`${m}:securite`, m), titre: `1 mise(s) à jour de sécurité sur ${m}`, detail: "openssl" });
+  render(
+    <ToastProvider>
+      <Ensemble
+        machines={[s01, gpu, gpu2]}
+        sessions={[]}
+        etats={{}}
+        alertes={[sec("gpu-1"), sec("gpu-2")]}
+        journal={[]}
+        accords={[]}
+        onCreated={() => {}}
+        onAlertes={() => {}}
+        onValider={() => {}}
+      />
+    </ToastProvider>,
+  );
+  expect(screen.getAllByText("Mises à jour de sécurité")).toHaveLength(1);
+  await userEvent.click(screen.getByRole("button", { name: "Demander à Claude" }));
+  expect(cree.mock.calls.at(-1)![0]).toMatchObject({ machine_id: "cluster-a", title: "Mises à jour de sécurité (2 machines)" });
 });

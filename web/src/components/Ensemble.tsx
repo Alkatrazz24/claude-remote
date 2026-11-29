@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { api } from "../api";
 import { hhmm, machineColor } from "../labels";
-import { aTraiter, COULEUR_SANTE, duree, ilYa, sante } from "../sante";
+import { aTraiter, COULEUR_SANTE, duree, grouper, ilYa, sante, titreGroupe, type Sante } from "../sante";
 import type { Alerte, Approval, EntreeJournal, EtatMachine, Machine, Session } from "../types";
 import { ACTIVE } from "../types";
 import { libelleAccord, StatutTache, useDemanderAClaude } from "./Console";
 import { useToast } from "./bits";
 import { useEquipe } from "./Equipe";
+import { Spark, useMesures } from "./Graphes";
 
 interface Supervision {
   machines: Machine[];
@@ -27,29 +28,29 @@ function Barre({ pct, titre }: { pct: number | undefined; titre: string }) {
   );
 }
 
-function BoutonsAlerte({ a, onCreated, onAlertes, machines }: { a: Alerte } & Omit<Supervision, "etats" | "alertes">) {
+function BoutonsAlerte({ groupe, onCreated, onAlertes, machines }: { groupe: Alerte[] } & Omit<Supervision, "etats" | "alertes">) {
   const demander = useDemanderAClaude(machines, onCreated);
   const toast = useToast();
+  const muette = groupe.every((a) => a.sourdine_jusqu_a);
   const sourdine = async (heures: number | null) => {
     try {
-      if (heures === null) await api.leverSourdine(a.id);
-      else await api.sourdine(a.id, heures);
+      await Promise.all(groupe.map((a) => (heures === null ? api.leverSourdine(a.id) : api.sourdine(a.id, heures))));
       onAlertes();
     } catch (e) {
       toast(String((e as Error).message));
     }
   };
   return (
-    <span className="row">
-      <button type="button" className="btn small primary" onClick={() => void demander(a)}>
+    <span className="acts-h">
+      <button type="button" className="btn small" onClick={() => void demander(groupe)}>
         Demander à Claude
       </button>
-      {a.sourdine_jusqu_a ? (
-        <button type="button" className="btn small" onClick={() => void sourdine(null)}>
+      {muette ? (
+        <button type="button" className="btn small ghost" onClick={() => void sourdine(null)}>
           Réveiller
         </button>
       ) : (
-        <button type="button" className="btn small" onClick={() => void sourdine(24)}>
+        <button type="button" className="btn small ghost" onClick={() => void sourdine(24)}>
           Sourdine 24 h
         </button>
       )}
@@ -57,23 +58,76 @@ function BoutonsAlerte({ a, onCreated, onAlertes, machines }: { a: Alerte } & Om
   );
 }
 
-export function LigneAlerte(props: { a: Alerte } & Omit<Supervision, "etats" | "alertes">) {
-  const { a, machines } = props;
-  const m = machines.find((x) => x.id === a.machine_id);
+/** Une ligne par problème, façon Warp : pastille, titre, détail, machines touchées, heure, actions au survol. */
+export function LigneAlerte(props: { groupe: Alerte[] } & Omit<Supervision, "etats" | "alertes">) {
+  const { groupe, machines } = props;
+  const [a] = groupe;
+  if (!a) return null;
+  const muette = groupe.every((x) => x.sourdine_jusqu_a);
+  const depuis = groupe.map((x) => x.depuis).filter((d) => d !== null).sort()[0];
   return (
-    <li className={`triage g-${a.gravite}${a.sourdine_jusqu_a ? " muted" : ""}`}>
+    <li className={`triage g-${a.gravite}${muette ? " muted" : ""}`}>
       <span className="sdot" style={{ background: a.gravite === "crit" ? "var(--crit)" : "var(--warn)" }} />
       <span className="t">
-        <b>{a.titre}</b>
+        <b>{titreGroupe(groupe)}</b>
         <small className="note">
           {a.detail}
-          {a.depuis ? ` · depuis ${hhmm(a.depuis)}` : ""}
-          {a.sourdine_jusqu_a ? ` · en sourdine jusqu'à ${hhmm(a.sourdine_jusqu_a)}` : ""}
+          {muette && a.sourdine_jusqu_a ? ` · en sourdine jusqu'à ${hhmm(a.sourdine_jusqu_a)}` : ""}
         </small>
       </span>
-      {m && <span className="mach">{m.name}</span>}
+      <span className="ici">
+        {groupe.map((x) => (
+          <a key={x.id} className="mach" href={`#/machine/${x.machine_id}`}>
+            {machines.find((m) => m.id === x.machine_id)?.name ?? x.machine_id}
+          </a>
+        ))}
+      </span>
+      <span className="quand" title={depuis ? `depuis ${hhmm(depuis)}` : undefined}>
+        {depuis ? hhmm(depuis) : ""}
+      </span>
       <BoutonsAlerte {...props} />
     </li>
+  );
+}
+
+/** Une valeur en % avec sa mini-courbe de la dernière heure (Beszel). */
+function Courbe({ valeurs, pct, couleur, titre }: { valeurs: number[]; pct: number | undefined; couleur: string; titre: string }) {
+  if (pct === undefined) return <span className="note">–</span>;
+  const c = pct >= 90 ? "var(--crit)" : pct >= 75 ? "var(--warn)" : couleur;
+  return (
+    <span className="cell-spark" title={`${titre} ${Math.round(pct)} % (dernière heure)`}>
+      <Spark valeurs={valeurs} couleur={c} />
+      <span className="mono">{Math.round(pct)} %</span>
+    </span>
+  );
+}
+
+// shortcut: une lecture des mesures par machine et par relevé ; à regrouper côté serveur au-delà de quelques dizaines de machines.
+function LigneMachine({ m, etat: e, sante: sa }: { m: Machine; etat: EtatMachine | undefined; sante: Sante }) {
+  const mesures = useMesures(m.id, "1h", e?.lu_le);
+  const s = e?.systeme;
+  const ok = e?.joignable === true;
+  return (
+    <tr>
+      <td>
+        <span className="sdot" style={{ background: COULEUR_SANTE[sa], display: "inline-block", marginRight: 8 }} />
+        <a href={`#/machine/${m.id}`}>
+          <b>{m.name}</b>
+        </a>
+        {e && !ok && <small className="note"> · injoignable</small>}
+      </td>
+      <td>
+        <Courbe titre="CPU" pct={ok ? s?.cpu : undefined} valeurs={mesures.map((x) => x.cpu)} couleur="var(--g-cpu)" />
+      </td>
+      <td>
+        <Courbe titre="Mémoire" pct={ok ? s?.ram : undefined} valeurs={mesures.map((x) => x.ram)} couleur="var(--g-ram)" />
+      </td>
+      <td>
+        <Barre pct={s && ok ? Math.max(0, ...s.disques.map((d) => d.pourcent)) : undefined} titre="Disque" />
+      </td>
+      <td className="mono">{s ? duree(s.uptime_s) : "–"}</td>
+      <td className="note">{ilYa(e?.lu_le)}</td>
+    </tr>
   );
 }
 
@@ -137,7 +191,7 @@ export function Ensemble({
           <ul className="triages">
             {liste.map((x) =>
               x.genre === "alerte" ? (
-                <LigneAlerte key={`a-${x.alerte.id}`} a={x.alerte} {...props} />
+                <LigneAlerte key={`a-${x.alertes.map((a) => a.id).join()}`} groupe={x.alertes} {...props} />
               ) : x.genre === "accord" ? (
                 <li key={`d-${x.approval.id}`} className="triage g-warn">
                   <span className="sdot pulse" style={{ background: "var(--warn)" }} />
@@ -182,13 +236,13 @@ export function Ensemble({
         return (
           <section key={srv?.id ?? "-"} className="bloc">
             {srv ? (
-              <div className="row" style={{ justifyContent: "space-between" }}>
+              <div className="cluster-h2">
                 <h2>
-                  <span className="mdot" style={{ background: machineColor(machines, srv.id), display: "inline-block", marginRight: 8 }} />
+                  <span className="mdot" style={{ background: machineColor(machines, srv.id) }} />
                   <a href={`#/env/${srv.id}`}>{srv.name}</a>
                   <small className="note"> · {membres.length - 1} nœuds</small>
                 </h2>
-                <a className="btn small" href={`#/env/${srv.id}`}>
+                <a className="btn small ghost" href={`#/env/${srv.id}`}>
                   Ouvrir le cluster
                 </a>
               </div>
@@ -223,33 +277,9 @@ export function Ensemble({
                 </tr>
               </thead>
               <tbody>
-                {membres.map((m) => {
-                  const e = etats[m.id];
-                  const s = e?.systeme;
-                  const sa = sante(m.id, etats, alertes);
-                  return (
-                    <tr key={m.id}>
-                      <td>
-                        <span className="sdot" style={{ background: COULEUR_SANTE[sa], display: "inline-block", marginRight: 6 }} />
-                        <a href={`#/machine/${m.id}`}>
-                          <b>{m.name}</b>
-                        </a>
-                        {e && !e.joignable && <small className="note"> · injoignable</small>}
-                      </td>
-                      <td>
-                        <Barre pct={e?.joignable ? s?.cpu : undefined} titre="CPU" />
-                      </td>
-                      <td>
-                        <Barre pct={e?.joignable ? s?.ram : undefined} titre="Mémoire" />
-                      </td>
-                      <td>
-                        <Barre pct={s && e?.joignable ? Math.max(0, ...s.disques.map((d) => d.pourcent)) : undefined} titre="Disque" />
-                      </td>
-                      <td className="mono">{s ? duree(s.uptime_s) : "–"}</td>
-                      <td className="note">{ilYa(e?.lu_le)}</td>
-                    </tr>
-                  );
-                })}
+                {membres.map((m) => (
+                  <LigneMachine key={m.id} m={m} etat={etats[m.id]} sante={sante(m.id, etats, alertes)} />
+                ))}
               </tbody>
             </table>
           </section>
@@ -274,8 +304,8 @@ export function AlertesView({ alertes, ...props }: Omit<Supervision, "etats">) {
       {alertes.length === 0 && <p className="empty">Aucune alerte.</p>}
       {actives.length > 0 && (
         <ul className="triages">
-          {actives.map((a) => (
-            <LigneAlerte key={a.id} a={a} {...props} />
+          {grouper(actives).map((g) => (
+            <LigneAlerte key={g.map((a) => a.id).join()} groupe={g} {...props} />
           ))}
         </ul>
       )}
@@ -283,8 +313,8 @@ export function AlertesView({ alertes, ...props }: Omit<Supervision, "etats">) {
         <section className="bloc">
           <h2>En sourdine</h2>
           <ul className="triages">
-            {muettes.map((a) => (
-              <LigneAlerte key={a.id} a={a} {...props} />
+            {grouper(muettes).map((g) => (
+              <LigneAlerte key={g.map((a) => a.id).join()} groupe={g} {...props} />
             ))}
           </ul>
         </section>
