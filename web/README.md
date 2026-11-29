@@ -1,8 +1,10 @@
 # claude-remote — interface
 
-L'interface web de claude-remote : la session (fil en direct, envoyer un message, « Forker ici »),
-la nouvelle session (machine, rattachement, dossier, autorisations), l'arbre des sessions et des forks,
-et les machines. React + TypeScript + Vite, animations en CSS et SVG (réduites si le système le demande).
+L'interface web de claude-remote, une console d'administration : vue d'ensemble et alertes, un environnement
+par cluster (tableau de bord, réseau, logiciels, services, graphe et documentation, équipe Claude, agents et
+skills), machines et clés SSH, terminal de secours, sessions et arbre des sessions, catalogue de plugins et skills,
+journal des actions, diagnostic de sécurité. React + TypeScript + Vite, thème clair et sombre, animations en CSS
+et SVG (réduites si le système le demande). Présentation du produit : [README](../README.md).
 
 Elle ne parle qu'au serveur claude-remote (`../server`), qui la sert une fois construite.
 

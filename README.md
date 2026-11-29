@@ -1,211 +1,145 @@
 # claude-remote
 
-Lance et suit des sessions **Claude Code** sur les machines d'un cluster, depuis une interface web,
-avec **ton propre abonnement Claude** (aucune clé d'API).
+**Français** · [English](README.en.md)
 
-- Une **session principale** (l'orchestrateur) répartit le travail en **sous-sessions** sur la bonne
-  machine ; tu acceptes chaque lancement.
-- La session **Claude Remote** ne s'occupe que de l'app elle-même : elle tourne dans le dépôt de claude-remote,
-  avec son CLAUDE.md et ses skills (graphify, ponytail), et répond à tes questions sur l'app.
-- Les **forks** copient l'historique d'une session pour essayer une autre piste sans toucher l'originale.
-- L'**arbre des sessions** montre, en direct, qui a lancé quoi, où, et où en est chaque branche.
+Une console d'administration, ouverte dans le navigateur de ton poste, qui fait travailler **Claude Code** sur
+toutes les machines de tes clusters, avec **ton abonnement Claude** (jamais de clé d'API).
 
-## Contenu
+![Vue d'ensemble : les clusters, ce qui demande ton attention et ce que fait Claude](docs/captures/vue-ensemble.png)
 
-| Dossier | Rôle |
-|---|---|
-| [`server/`](server/README.md) | Serveur Python : API, base SQLite, pilotage de Claude Code (Claude Agent SDK), faux Claude pour les tests |
-| [`web/`](web/README.md) | Interface React + TypeScript, servie par le serveur une fois construite |
+## L'idée
 
-## Installer sur une machine (Linux avec systemd)
+- **Tout part du navigateur de ton poste.** Tu y ajoutes tes machines, tu y poses les clés SSH, tu y ouvres une
+  session Claude sur n'importe quelle machine, et tu y valides ce que Claude veut modifier. Si Claude ne suffit
+  pas, un **terminal SSH de secours** s'ouvre dans la même page.
+- **Chaque serveur est le relais de son cluster.** Ton poste joint chaque serveur par SSH ; le serveur joint ses
+  nœuds. Un serveur garde sa propre configuration Claude Code (skills, plugins, agents, documentation) et sa
+  connaissance du cluster (réseau, logiciels, services). Deux clusters sur des réseaux qui ne se voient pas se
+  gèrent depuis la même page.
+- **Claude ne casse rien sans toi.** Chaque outil passe par un garde-fou : la lecture est libre, tout ce qui
+  modifie attend ton accord, et l'irréversible (formater un disque, `rm -rf /`, lire les identifiants Claude) est
+  refusé sans appel.
+- **Ton abonnement, tes identifiants.** Claude Code tourne avec le compte connecté sur chaque machine. L'app ne
+  lit, ne garde et ne transmet jamais ces identifiants, et refuse de démarrer si une clé d'API est définie.
 
-Une commande, en root, sur la machine qui servira l'interface :
+### Les trois types de machines
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/Alkatrazz24/claude-remote/main/scripts/installer.sh | sudo bash
-```
+| Machine | Rôle | Ce qu'on y installe |
+|---|---|---|
+| **Poste** (client) | Ton ordinateur. Il sert l'interface et la session principale, et joint les serveurs par SSH. | claude-remote, Claude Code |
+| **Serveur** | Le relais d'un cluster : il joint ses nœuds, garde l'équipe Claude, les skills et la documentation du cluster. | claude-remote et Claude Code, sur l'hôte ou en conteneur |
+| **Nœud** | Une machine du cluster, jointe à travers son serveur. | rien d'obligatoire ; claude-remote et Claude Code pour y faire tourner Claude lui-même |
 
-Le script installe uv (qui fournit Python 3.12) et Node.js 22 s'ils manquent, clone le dépôt dans
-`/opt/claude-remote`, construit l'interface et le serveur, crée le mot de passe de l'interface dans
-`/etc/claude-remote/env` (0600) et lance le service `claude-remote`. Le relancer met à jour l'installation.
-Options : `--ref <commit>`, `--host`, `--port`, `--sans-service`, `--desinstaller` (voir `--help`).
+Par défaut, une session « sur un nœud » tourne sur son serveur, qui agit sur le nœud par SSH. À l'ouverture, tu
+peux choisir de faire tourner Claude sur le nœud lui-même, avec les skills et la documentation que tu y mets.
 
-Seule étape restante, une fois : connecter Claude Code avec ton abonnement. Depuis l'interface : écran Machines,
-« Tester » puis « Se connecter » sur la ligne du serveur (`claude auth login` dans un terminal de l'interface :
-ouvre le lien, connecte-toi, colle le code). Ou à la main, en root : `claude` puis `/login`. Ni le script ni
-l'app ne lisent jamais ces identifiants.
+## Ce que tu peux faire
 
-Par défaut, l'interface n'écoute que sur la machine elle-même. Depuis ton poste :
+![Un cluster : équipe Claude, charge et carte de chaleur](docs/captures/cluster.png)
 
-```bash
-ssh -L 8790:127.0.0.1:8790 root@<machine>
-# puis http://127.0.0.1:8790, mot de passe : sudo grep CLAUDE_REMOTE_TOKEN /etc/claude-remote/env
-```
+- **Vue d'ensemble.** Tous les clusters, les machines joignables, les alertes à traiter maintenant (machine
+  injoignable, service en échec, disque plein, mises à jour de sécurité, redémarrage requis) et les demandes à
+  valider.
+- **Machines.** Ajouter un serveur ou un nœud en quatre étapes (la machine, la clé SSH, la vérification,
+  l'installation), poser la clé de l'app avec le mot de passe de la machine (une fois, jamais gardé), installer
+  claude-remote et Claude Code sur une ou plusieurs machines d'un coup, connecter Claude Code avec ton abonnement,
+  ouvrir le terminal de secours.
+- **Clés SSH** (Paramètres › Sécurité). La clé de l'app et une banque de clés publiques, à poser ou retirer sur
+  les machines choisies.
+- **Un environnement par cluster.** Tableau de bord, réseau, logiciels, services (systemd, conteneurs, ports),
+  graphe des dépendances et documentation, agents, skills et `CLAUDE.md` du serveur.
+- **L'équipe Claude d'un cluster.** Une session dédiée par domaine (réseau, logiciels, monitoring, stockage,
+  graphe), qui garde ses skills, le contexte que tu lui donnes et sa mémoire d'une fois sur l'autre.
+- **Sessions.** Une session principale répartit le travail en sous-sessions sur la bonne machine ; tu acceptes
+  chaque lancement. Les forks copient une session pour essayer une autre piste ; l'arbre des sessions montre qui
+  a lancé quoi, où, et où en est chaque branche. Une session close laisse un compte rendu, qui peut entrer dans la
+  mémoire d'un Claude dédié.
+- **Supervision.** Chaque machine est relevée toutes les minutes, en lecture seule : CPU, mémoire, disques, réseau,
+  GPU, services en échec, mises à jour. Actions possibles depuis l'interface, toutes notées dans le journal :
+  démarrer ou arrêter un service ou un conteneur, redémarrer la machine, installer les mises à jour.
+- **Plugins et skills.** Un catalogue de skills, d'agents et de plugins, à installer sur plusieurs machines d'un
+  coup.
+- **Sécurité.** Un diagnostic de sécurité d'une machine (secrets exposés, permissions, ports, clés SSH, comptes,
+  mises à jour), fait par Claude en lecture seule.
 
-## Ou en conteneur (Podman, Docker)
+![Machines : un poste, un cluster (serveur et nœuds) et une machine hors cluster](docs/captures/machines.png)
 
-L'image est publiée sur `ghcr.io/alkatrazz24/claude-remote:main` (construite depuis le `Containerfile`) :
+## Démarrer
 
-```bash
-podman run -d --name claude-remote -p 127.0.0.1:8790:8790 \
-  -v claude-remote-claude:/root/.claude -v claude-remote-data:/data \
-  -e CLAUDE_REMOTE_TOKEN="$(openssl rand -hex 24)" ghcr.io/alkatrazz24/claude-remote:main
-podman exec -it claude-remote claude          # puis /login, une seule fois
-podman exec claude-remote printenv CLAUDE_REMOTE_TOKEN   # mot de passe de l'interface
-```
+L'installation complète (poste, serveur, nœud ; sur l'hôte ou en conteneur ; Linux, macOS, Windows) est dans
+**[docs/installation.md](docs/installation.md)**. En bref :
 
-En service systemd : `deploy/claude-remote.container` (Podman Quadlet), mot de passe dans `/etc/claude-remote/env`.
+1. **Sur ton poste** : Git, [uv](https://docs.astral.sh/uv/), Node.js 22 et Claude Code, connecté avec ton
+   abonnement (`claude` puis `/login`). Puis :
 
-Dans un conteneur, Claude Code n'agit **que sur le conteneur**. Pour piloter des machines (l'hôte compris),
-déclare-les en relais SSH : `claude-remote` et Claude Code installés sur chaque machine (le script
-ci-dessus), une clé SSH dans le conteneur (volume sur `/root/.ssh`), puis `--relay`. Pour piloter une seule machine directement,
-préfère le script d'installation.
+   ```bash
+   git clone https://github.com/Alkatrazz24/claude-remote && cd claude-remote
+   cd web && npm ci && npm run build && cd ../server
+   uv run claude-remote serve --contact poste
+   ```
 
-## Ton poste comme nœud de contact (plusieurs clusters)
+   Ouvre http://127.0.0.1:8790.
+2. **Dans l'interface, écran Machines** : « Ajouter une machine » pour chaque serveur puis pour ses nœuds. L'assistant
+   pose la clé SSH, vérifie la connexion et installe claude-remote (sur l'hôte ou en conteneur).
+3. Sur chaque serveur, **« Se connecter »** connecte Claude Code avec ton abonnement (ouvre le lien, connecte-toi,
+   colle le code).
+4. **« Nouvelle session »** sur n'importe quelle machine, ou **« Ouvrir »** un membre de l'équipe Claude d'un cluster.
 
-Trois types de machines : le **client** (le navigateur), le **nœud de contact** (là où tourne
-`claude-remote serve` et la session principale) et les **nœuds** qu'il pilote par SSH, appelés **relais**.
-Pour piloter plusieurs clusters sur des réseaux qui ne se voient pas, fais de ton poste le nœud de contact :
-la session principale tourne sur ton poste, et chaque sous-session part sur la machine choisie.
+### Essayer sans rien installer d'autre (démo)
 
-1. Sur chaque machine à piloter : claude-remote et Claude Code connecté avec ton abonnement. Le plus simple :
-   bouton **Installer** de l'écran Machines (après « Poser la clé ») ; il lance dans le terminal de secours
-   `scripts/installer.sh --relais` (la commande seule, sans interface ni service), puis « Tester » et
-   « Se connecter ». La colonne Claude Code dit pour chaque machine s'il est installé et connecté ; s'il manque,
-   « Installer Claude Code » lance son installateur officiel. À la main : `curl -fsSL …/scripts/installer.sh | sudo bash -s -- --relais`.
-   **En conteneur** fait de même avec l'image (Podman, ou Docker s'il est là ; `--relais --conteneur`) : la
-   machine n'a besoin que du moteur de conteneurs, et Claude n'y voit que le conteneur, le réseau de l'hôte et
-   les clés SSH du compte (en lecture seule). Le paquet `ghcr.io/alkatrazz24/claude-remote` doit être public.
-   Pour plusieurs machines d'un coup : coche-les (ou « tout sélectionner » dans un cluster), choisis sur l'hôte
-   ou en conteneur et le répertoire (`/opt/claude-remote` par défaut), puis « Installer sur N ». Cette
-   installation groupée ne pose pas de question : connexion en root, ou sudo sans mot de passe.
-2. Sur ton poste : Claude Code connecté (`claude` puis `/login`), puis le serveur avec la liste des relais.
-   Un nœud que ton poste ne joint pas directement passe en rebond par le serveur de son cluster (`via=`,
-   l'équivalent de `ssh -J`).
-
-```bash
-cd web && npm ci && npm run build && cd ../server
-uv run claude-remote serve --contact poste --ssh "ssh -i ~/.ssh/ma_cle" \
-  --relay cluster-a=root@10.0.0.1 \
-  --relay gpu-1=root@10.0.0.61,via=root@10.0.0.1 \
-  --relay cluster-b=root@10.1.0.1
-# puis http://127.0.0.1:8790
-```
-
-Sous Windows (PowerShell), une commande par ligne, `npm.cmd` si les scripts sont bloqués, et le chemin de
-la clé écrit tel quel (`--ssh "ssh -i $HOME\.ssh\ma_cle"`).
-
-Plutôt que `--relay`, tu peux tout faire depuis le navigateur, écran **Machines** : ajouter un serveur ou
-un nœud, **poser la clé** de l'app avec le mot de passe de la machine (une seule fois, jamais gardé),
-**tester** la connexion, et ouvrir un **terminal** de secours sur la machine (un shell par SSH, avec la
-clé de l'app ; le garde-fou de Claude ne s'y applique pas).
-
-Une session sur un **nœud** tourne par défaut sur **son serveur**, qui agit sur le nœud par SSH (le serveur doit
-donc joindre ses nœuds avec ses propres clés) ; à l'ouverture, tu peux choisir de faire tourner Claude sur le
-nœud lui-même, s'il y est installé.
-
-Chaque serveur (et chaque nœud) garde ses propres **agents, skills et documentation** Claude Code, dans le
-`~/.claude` du compte SSH : `agents/<nom>.md`, `skills/<nom>/SKILL.md` et `CLAUDE.md`. L'app les lit et les
-écrit par SFTP avec sa clé (`/api/machines/<id>/atelier`), sans jamais toucher aux identifiants Claude rangés
-à côté. Pour faire enrichir un agent par le Claude du serveur lui-même (« ajoute les VLAN du cluster à l'agent
-réseau »), `/api/machines/<id>/atelier/demande` ouvre une session sur ce serveur ; son écriture passe par le
-garde-fou, et la demande d'accord montre le changement. En conteneur, ces trois éléments restent sur l'hôte,
-montés dans le conteneur.
-
-Chaque session charge l'atelier de la machine où tourne Claude : ses agents (option `agents` du SDK), ses
-skills (présentées comme un plugin local le temps du tour), ses plugins installés par `claude plugin install`
-(Ponytail, plugins officiels…) et son `CLAUDE.md` (ajouté au prompt système). Aucun
-réglage du disque n'est lu (`setting_sources=[]`), donc ni hook ni règle d'autorisation ne contourne le
-garde-fou. À l'ouverture, une session peut aussi choisir son modèle, son effort, des consignes en plus, ou
-se passer de l'atelier (`reglages`). Une sous-session reprend le modèle et l'effort de l'orchestrateur.
-L'arbre (`/api/sessions/tree`) montre, pour chaque session, les sous-agents lancés, les skills utilisées,
-le nombre d'appels d'outils et les demandes d'accord en attente. `POST /api/principal` met en place la
-session principale sur le nœud de contact (ou renvoie celle déjà ouverte) : elle fait le point sur les
-machines et les sessions, puis confie chaque tâche à une sous-session que tu valides. `POST /api/app` ouvre de
-même la session « Claude Remote », dans le dépôt de claude-remote, avec son CLAUDE.md et ses skills.
-
-Pour savoir ce qui tourne sur un serveur ou un nœud, `/api/machines/<id>/services` lit en lecture seule, par
-SSH, ses services systemd (actifs, arrêtés, en échec, installés), ses conteneurs (Podman, Docker) et ses ports
-en écoute. Les services courants (Grafana, Prometheus, Node exporter, Slurm, NFS…) sont repérés par leur nom.
-
-Le serveur relève aussi chaque serveur et nœud toutes les minutes, en lecture seule et en une seule commande
-SSH : système, CPU, mémoire, disques, interfaces, ports, GPU (nvidia-smi), mises à jour en attente,
-redémarrage requis, services en échec et versions des logiciels courants. Le poste n'est pas relevé.
-
-- `/api/etats` : le dernier état de chaque machine ; `/api/machines/<id>/systeme` la relit tout de suite.
-- `/api/machines/<id>/mesures?periode=1h|24h|7j` : l'historique CPU, mémoire, disque et réseau (8 jours gardés).
-- `/api/alertes` : machine injoignable, service en échec, disque à 85 % ou plus, mises à jour de sécurité,
-  redémarrage requis. `POST /api/alertes/<id>/sourdine` les fait taire quelques heures.
-- `/api/machines/<id>/journaux?unite=…` : les dernières lignes de journalctl.
-- Actions, notées dans `/api/journal` avec leur sortie et diffusées en direct : démarrer, arrêter ou
-  redémarrer un service (`POST …/services/<nom>/<action>`) ou un conteneur, redémarrer la machine (tout de suite
-  ou à une heure), installer les mises à jour (toutes ou de sécurité seulement). Les noms sont vérifiés avant
-  d'être passés à la machine.
-
-Chaque serveur a son **équipe Claude** : une session dédiée par domaine (réseau, logiciels, monitoring,
-stockage, graphe), qui garde d'une fois sur l'autre ses skills, le contexte que tu lui donnes et sa mémoire.
-`GET /api/equipe` les liste, `PUT /api/equipe/<serveur>/<domaine>` règle skills, contexte et mémoire, et
-`POST /api/equipe/<serveur>/<domaine>/ouvrir` ouvre la session dédiée (ou reprend celle qui l'est) avec, dans
-ses consignes, le dernier relevé des machines du cluster.
-
-L'onglet **Graphe** d'un cluster dessine, depuis le dernier relevé, ses machines, les services en écoute ou en
-échec, les logiciels et les skills de l'équipe. Il surligne ce qui casse si un élément tombe, le chemin entre
-deux éléments et ce qui est en panne. Le Claude Graphe tient sur le serveur le graphe graphify du cluster
-(configs et documentation comprises) et répond aux questions de dépendances.
-
-`POST /api/sessions/<id>/clore` clôt une session avec un compte rendu : ses sous-sessions encore ouvertes sont
-closes aussi ou rattachées à sa parente, ses propositions en attente refusées, et le compte rendu peut entrer
-dans la mémoire d'un Claude dédié. `POST /api/sessions/<id>/review` lance une review ponytail : un fork qui
-relit tout ce que la session a fait, sans rien modifier, et rend une remarque par ligne.
-
-Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
-de toutes les machines, sont dans le même arbre.
-
-## Plusieurs serveurs depuis ton poste (mode client)
-
-Si chaque cluster a déjà son propre nœud de contact, le mode client les regroupe sur ton poste, sans
-session à lui : il n'affiche que leurs interfaces.
-
-
-```bash
-git clone https://github.com/Alkatrazz24/claude-remote && cd claude-remote
-cd web && npm ci && npm run build && cd ../server
-uv run claude-remote client --serveur cluster-a=root@10.0.0.1 --serveur cluster-b=admin@cluster-b.example
-# puis http://127.0.0.1:8780 : l'écran « Serveurs »
-```
-
-Sous Windows (PowerShell), une commande par ligne :
-
-```powershell
-git clone https://github.com/Alkatrazz24/claude-remote
-cd claude-remote\web
-npm ci
-npm run build
-cd ..\server
-uv run claude-remote client --serveur cluster-a=root@10.0.0.1 --ssh "ssh -i $HOME\.ssh\ma_cle"
-```
-
-L'écran « Serveurs » montre chaque serveur, son état (connecté, connexion, injoignable avec la raison),
-ses machines et ses sessions. « Ouvrir » passe sur l'interface de ce serveur (`/s/cluster-a/`), et
-« ← Tous les serveurs » ramène à la liste.
-
-Le client ouvre lui-même un tunnel SSH vers chaque serveur, avec tes clés et ton `~/.ssh/config`, et le
-rouvre s'il tombe. Il marche sous Linux, macOS et Windows (`ssh` est fourni avec Windows 10 et plus). Un
-serveur déjà joignable en direct (réseau privé, Tailscale) s'écrit `cluster-c=http://10.1.0.5:8790`.
-`/client/serveurs` donne l'état de chacun.
-
-Le client ne garde rien. Chaque serveur garde ses sessions, son garde-fou et ses demandes d'accord, et
-chacun a son propre mot de passe, que le navigateur retient séparément. Le client n'écoute que sur ton
-poste.
-
-## Tester une installation de A à Z
-
-[`docs/recette.md`](docs/recette.md) : la recette complète, à dérouler sur de vraies machines (ou des VM
-neuves), du poste au nœud, avec le résultat attendu à chaque étape.
-
-## Essayer en local (faux Claude, rien n'est envoyé à Anthropic)
+Un faux Claude et des machines inventées, rien n'est envoyé à Anthropic :
 
 ```bash
 (cd web && npm ci && npm run build)
 cd server && uv run claude-remote serve --fake      # http://127.0.0.1:8790
 ```
+
+## Utiliser au quotidien
+
+- **Une alerte dans la vue d'ensemble** : « Demander à Claude » ouvre une session qui examine la machine en
+  lecture seule et propose une correction ; chaque commande qui modifie s'affiche dans « À valider ».
+- **Valider une demande** : la carte montre l'outil, la commande ou le changement de fichier, et la raison du
+  garde-fou. Autoriser ou refuser débloque la session.
+- **Enrichir un serveur** : onglet « Agents, skills et documentation » de son environnement. Tu modifies toi-même,
+  ou tu demandes au Claude du serveur (« ajoute les VLAN du cluster à l'agent réseau ») : son écriture passe par le
+  garde-fou, et la demande d'accord montre le changement.
+- **Quand Claude ne suffit pas** : « Terminal » ouvre un shell SSH sur la machine, avec la clé de l'app. Le
+  garde-fou ne s'y applique pas : c'est toi qui tapes.
+- **Plusieurs clusters** : chaque serveur apparaît comme un environnement dans la barre de gauche. Si chaque
+  cluster a déjà son propre claude-remote, le **mode client** les regroupe sur ton poste
+  (voir [l'installation](docs/installation.md#plusieurs-serveurs-déjà-installés-mode-client)).
+
+## Sécurité
+
+- L'interface n'écoute que sur la machine elle-même (`127.0.0.1`). Pour l'ouvrir sur le réseau, un mot de passe
+  (`CLAUDE_REMOTE_TOKEN`) est obligatoire. Les autres sites ouverts dans ton navigateur n'atteignent ni l'API ni
+  les terminaux.
+- Aucun port n'est ouvert sur les machines : tout passe par SSH, avec la clé de l'app (créée au premier lancement,
+  à côté de la base).
+- Le garde-fou tourne sur chaque machine où tourne Claude ; ses demandes d'accord arrivent sur ton poste. Les
+  réglages Claude Code du disque (hooks, règles d'autorisation) ne sont pas chargés : rien ne le contourne.
+- Détails : [server/README.md](server/README.md#garde-fou-et-demandes-daccord).
+
+## Contenu du dépôt
+
+| Dossier | Rôle |
+|---|---|
+| [`server/`](server/README.md) | Serveur Python : API, base SQLite, pilotage de Claude Code (Claude Agent SDK), garde-fou, SSH, supervision |
+| [`web/`](web/README.md) | Interface React + TypeScript, servie par le serveur une fois construite |
+| [`scripts/`](scripts/) | `installer.sh` (serveur et nœud), `outillage.sh` / `.ps1` (outils de développement) |
+| [`deploy/`](deploy/) | Service systemd du conteneur (Podman Quadlet) |
+| [`docs/`](docs/) | [Installation](docs/installation.md), [recette de A à Z](docs/recette.md) |
+
+## Développer
+
+```bash
+cd server && uv sync && uv run pytest -q && uv run ruff check . && uv run mypy
+cd web && npm ci && npm run lint && npm run typecheck && npm test && npm run build && npm run e2e
+```
+
+Les tests n'utilisent qu'un faux Claude : rien n'est envoyé à Anthropic. Les règles du dépôt et l'outillage Claude
+Code (ponytail, graphify, plugins officiels) sont décrits dans [CLAUDE.md](CLAUDE.md).
+
+## Licence
+
+[GPL-3.0](LICENSE)

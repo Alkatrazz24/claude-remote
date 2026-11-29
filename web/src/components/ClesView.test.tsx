@@ -6,10 +6,10 @@ import { machines } from "../fixtures";
 import type { Cles } from "../types";
 import { ClesView, joignables } from "./ClesView";
 
-const PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0 ali@poste";
+const PUB = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0 moi@poste";
 const cles: Cles = {
   app: { publique: "ssh-ed25519 AAAAapp claude-remote", empreinte: "SHA256:app" },
-  banque: [{ nom: "ali-poste", publique: PUB, empreinte: "SHA256:ali", maj: "2026-11-28T00:00:00Z" }],
+  banque: [{ nom: "mon-poste", publique: PUB, empreinte: "SHA256:moi", maj: "2026-11-28T00:00:00Z" }],
 };
 
 afterEach(() => vi.restoreAllMocks());
@@ -27,16 +27,16 @@ test("montre la banque, les clés d'une machine, et installe une clé sur plusie
   const installer = vi.spyOn(api, "installerCle").mockResolvedValue([{ machine_id: "worker-1", ok: true, erreur: null }]);
   render(<ClesView machines={machines} />);
 
-  expect(await screen.findByText("SHA256:ali")).toBeInTheDocument();
+  expect(await screen.findByText("SHA256:moi")).toBeInTheDocument();
   const table = await screen.findByRole("table", { name: "Clés autorisées" });
   expect(within(table).getByText("clé de l'app")).toBeInTheDocument();
   expect(within(table).getByText("inconnue")).toBeInTheDocument();
 
   await userEvent.click(screen.getByRole("button", { name: "Installer ou retirer…" }));
-  const groupe = screen.getByRole("group", { name: "Machines pour ali-poste" });
+  const groupe = screen.getByRole("group", { name: "Machines pour mon-poste" });
   await userEvent.click(within(groupe).getByLabelText("worker-1"));
   await userEvent.click(screen.getByRole("button", { name: "Installer sur 1 machine" }));
-  expect(installer).toHaveBeenCalledWith("ali-poste", ["worker-1"]);
+  expect(installer).toHaveBeenCalledWith("mon-poste", ["worker-1"]);
   expect(await screen.findByText("fait")).toBeInTheDocument();
 });
 
@@ -53,7 +53,7 @@ test("ajoute une clé à la banque et refuse un nom invalide", async () => {
   expect(within(form).getByText(/Nom : lettres/)).toBeInTheDocument();
 
   await userEvent.clear(within(form).getByLabelText("Nom"));
-  await userEvent.type(within(form).getByLabelText("Nom"), "ali-poste");
+  await userEvent.type(within(form).getByLabelText("Nom"), "mon-poste");
   await userEvent.click(within(form).getByRole("button", { name: "Ajouter à la banque" }));
-  expect(save).toHaveBeenCalledWith("ali-poste", PUB);
+  expect(save).toHaveBeenCalledWith("mon-poste", PUB);
 });

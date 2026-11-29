@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 import { chemin, construire, dependants, disposer, enPanne, H, L } from "./graphe";
-import { etat, gpu, s01 } from "./supervision.fixtures";
+import { etat, gpu, serveurA } from "./supervision.fixtures";
 
 function graphe() {
   const e1 = etat("cluster-a");
@@ -9,7 +9,7 @@ function graphe() {
   const e2 = etat("gpu-1");
   e2.systeme!.ports = [{ adresse: "0.0.0.0:11434", processus: "ollama" }, { adresse: "0.0.0.0:22", processus: null }];
   e2.systeme!.en_echec = ["ollama.service", "dcgm.service"];
-  return construire([s01, gpu], { "cluster-a": e1, "gpu-1": e2 }, ["graphify", "dns", "graphify"]);
+  return construire([serveurA, gpu], { "cluster-a": e1, "gpu-1": e2 }, ["graphify", "dns", "graphify"]);
 }
 
 test("le graphe reprend machines, services en écoute ou en échec, logiciels et skills", () => {
@@ -24,7 +24,7 @@ test("le graphe reprend machines, services en écoute ou en échec, logiciels et
 });
 
 test("une machine injoignable est en panne", () => {
-  const g = construire([s01, gpu], { "gpu-1": etat("gpu-1", 0, false) }, []);
+  const g = construire([serveurA, gpu], { "gpu-1": etat("gpu-1", 0, false) }, []);
   expect([...enPanne(g)]).toEqual(["gpu-1"]);
 });
 

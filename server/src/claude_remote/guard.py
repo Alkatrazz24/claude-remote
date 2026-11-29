@@ -64,6 +64,9 @@ DENY: list[tuple[str, str]] = [
 # Les identifiants de Claude Code : l'app ne les lit, ne les copie et ne les transmet jamais.
 CREDENTIALS = re.compile(r"\.credentials\.json|\.claude\.json|(^|[\s'\"=:/~])\.claude(/|\s|$|['\"])")
 CREDENTIALS_REASON = "accès aux identifiants ou aux données de Claude Code"
+# L'atelier de la machine (ses agents, ses skills et son CLAUDE.md) se lit librement et s'écrit avec un accord :
+# c'est ce que fait une demande d'atelier. Un chemin qui en ressort par `..` reste refusé.
+ATELIER = re.compile(r"\.claude/(?:agents/|skills/|claude\.md(?![\w.-]))(?![^\s'\"]*\.\.)", re.IGNORECASE)
 
 # Le contenu d'une clé privée partirait chez Anthropic avec la conversation : sa lecture demande l'accord.
 # Son type, sa taille et son empreinte se lisent sans elle (`ssh-keygen -l -f`), comme ses droits (`stat`, `ls`).
@@ -125,14 +128,26 @@ READ_COMMANDS = frozenset(
     {
         "cat", "ls", "ll", "head", "tail", "less", "more", "wc", "sort", "uniq", "cut", "tr", "column",
         "grep", "egrep", "fgrep", "rg", "zgrep", "zcat", "diff", "cmp", "file", "stat", "du", "df",
-        "free", "uptime", "uname", "hostname", "hostnamectl", "whoami", "id", "groups", "date", "pwd",
+        "free", "uptime", "uname", "hostname", "whoami", "id", "groups", "date", "pwd",
         "echo", "printf", "true", "which", "type", "whereis", "realpath", "readlink", "basename", "dirname",
         "ps", "pgrep", "top", "lscpu", "lsblk", "lsmem", "lspci", "lsusb", "lsof", "findmnt", "blkid",
-        "dmesg", "journalctl", "ss", "netstat", "nproc", "env", "printenv", "getent", "timedatectl",
+        "dmesg", "journalctl", "ss", "netstat", "nproc", "env", "printenv", "getent",
         "sensors", "nvidia-smi", "tree", "md5sum", "sha256sum", "sha1sum", "jq", "yq", "test", "[",
         "who", "w", "last", "lastlog",
     }
 )  # fmt: skip
+
+# Commandes de lecture qui écrivent ou changent la machine avec certaines options (`sort -o fichier`, `date -s`…).
+# Une lettre seule vaut aussi au milieu d'un groupe d'options courtes (`sort -uo fichier`).
+OPTIONS_INTERDITES: dict[str, tuple[str, ...]] = {
+    "sort": ("-o", "--output"),
+    "tree": ("-o",),
+    "yq": ("-i", "--inplace"),
+    "date": ("-s", "--set"),
+    "dmesg": ("-c", "-C", "-D", "-E", "-n", "--clear", "--read-clear", "--console"),
+    "journalctl": ("--vacuum", "--rotate", "--flush", "--sync", "--relinquish", "--setup-keys", "--update-catalog"),
+    "ss": ("-K", "--kill"),
+}
 
 # Commandes lues seulement avec certains sous-commandes (premier mot → sous-commandes permises).
 READ_SUBCOMMANDS: dict[str, frozenset[str]] = {
@@ -150,6 +165,8 @@ READ_SUBCOMMANDS: dict[str, frozenset[str]] = {
     "rpm": frozenset({"-q", "-qa", "-qi", "-ql", "-qf", "-qc", "-qd", "-qR"}),
     "ssh-keygen": frozenset(),  # vérifié à part : -l, -y, -L ou -F seulement (empreinte, clé publique)
     "ssh-add": frozenset({"-l", "-L"}),
+    "hostnamectl": frozenset({"status"}),
+    "timedatectl": frozenset({"status", "show", "list-timezones", "timesync-status", "show-timesync"}),
     "sshd": frozenset({"-t"}),  # la configuration effective
     "find": frozenset(),  # vérifié à part : ni -delete, ni -exec
     "sed": frozenset(),  # vérifié à part : sans -i ni commande d'écriture
@@ -171,7 +188,7 @@ _SPLIT = re.compile(r"\|\||&&|[|;&\n]")
 def classify(tool_name: str, tool_input: dict[str, Any], permission_mode: str = "default", cwd: str = "/") -> Verdict:
     """Classe un appel d'outil. `permission_mode` est celui de la session (default, acceptEdits ou plan)."""
     text = _flat(tool_input)
-    if CREDENTIALS.search(text):
+    if _credentials(text):
         return Verdict("deny", CREDENTIALS_REASON)
     if tool_name == "Bash":
         return classify_command(str(tool_input.get("command") or ""))
@@ -200,7 +217,7 @@ def classify_command(command: str) -> Verdict:
     for pattern, reason in DENY:
         if re.search(pattern, cmd):
             return Verdict("deny", reason)
-    if CREDENTIALS.search(cmd):
+    if _credentials(cmd):
         return Verdict("deny", CREDENTIALS_REASON)
     if _lit_cle_privee(cmd):
         return Verdict("ask", CLE_PRIVEE_REASON)
@@ -210,6 +227,10 @@ def classify_command(command: str) -> Verdict:
         if re.search(pattern, cmd):
             return Verdict("ask", reason)
     return Verdict("ask", "commande qui n'est pas en lecture seule")
+
+
+def _credentials(text: str) -> bool:
+    return bool(CREDENTIALS.search(ATELIER.sub("/", text)))
 
 
 def _lit_cle_privee(cmd: str) -> bool:
@@ -253,26 +274,52 @@ def _read_only_part(part: str) -> bool:
         return True
     name, args = words[0].rsplit("/", 1)[-1], words[1:]
     if name in READ_COMMANDS:
-        return not (name in ("env", "printenv") and args)  # `env cmd` lancerait cmd
+        if name in ("env", "printenv") and args:  # `env cmd` lancerait cmd
+            return False
+        if name == "uniq" and len([a for a in args if not a.startswith("-")]) > 1:  # `uniq entrée sortie`
+            return False
+        return not any(_option(brut_arg, o) for brut_arg in brut[len(brut) - len(args) :]
+                       for o in OPTIONS_INTERDITES.get(name, ()))  # fmt: skip
     if name == "find":
-        return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir", "-fprint", "-fls") for a in args)
+        return not any(a in ("-delete", "-exec", "-execdir", "-ok", "-okdir") or a.startswith(("-fprint", "-fls"))
+                       for a in args)  # fmt: skip
     if name == "ssh-keygen":
         return _ssh_keygen_lecture(brut[len(brut) - len(args) :])
     if name == "sed":
-        return not any(a.startswith("-i") or a == "--in-place" for a in args) and not re.search(r"\bw\s", part)
+        # Ni -i, ni les commandes `w`/`W` (écrire un fichier) et `e` (lancer une commande), seules ou en drapeau
+        # de `s///` : prudent, un mot qui y ressemble (`/name/`) demande aussi l'accord.
+        return not any(a.startswith("-i") or a == "--in-place" for a in args) and not re.search(
+            r"(^|[;}\s\d$/!gpimM])[ewW](?![a-z0-9])", part[part.lower().find("sed") + 3 :]
+        )
     allowed = READ_SUBCOMMANDS.get(name)
     if not allowed:
         return False
     sub = _subcommand(args, allowed)
     if name in ("mdadm", "smartctl", "rpm"):
         return any(a in allowed for a in args) and not any(a.startswith("--") and a not in allowed for a in args)
+    if name == "git" and any(a == "-c" or a.startswith(("--output", "--ext-diff", "--config-env")) for a in args):
+        return False  # `git -c core.fsmonitor=… status` lancerait une commande, `--output` écrit un fichier
+    if name == "git" and sub == "remote" and any(a in _GIT_REMOTE_ECRIT for a in args):
+        return False
     if name == "git" and sub == "branch":
         return not any(a in ("-d", "-D", "-m", "-M", "--delete", "--move") for a in args)
     if name == "ip":
         return not any(a in ("add", "del", "delete", "set", "flush", "change", "replace") for a in args)
-    if name == "systemctl" and not args:
+    if name in ("systemctl", "hostnamectl", "timedatectl") and not args:
         return True
     return sub in allowed
+
+
+_GIT_REMOTE_ECRIT = frozenset(
+    {"add", "remove", "rm", "rename", "set-url", "set-head", "set-branches", "prune", "update"}
+)
+
+
+def _option(arg: str, option: str) -> bool:
+    """`arg` est-il l'option `option` (`--set=…` pour `--set`, `-uo` pour `-o`) ?"""
+    if option.startswith("--"):
+        return arg.startswith(option)
+    return arg.startswith("-") and not arg.startswith("--") and option[1] in arg[1:]
 
 
 # Options suivies d'une valeur, à sauter pour trouver la sous-commande (`kubectl -n ai get pods`).

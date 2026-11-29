@@ -147,7 +147,7 @@ export function AjoutMachine({ machines, onChanged, onClose }: Props) {
           </fieldset>
           <label>
             Nom
-            <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="s01" pattern="[a-zA-Z0-9][a-zA-Z0-9-]*" />
+            <input value={nom} onChange={(e) => setNom(e.target.value)} placeholder="serveur-a" pattern="[a-zA-Z0-9][a-zA-Z0-9-]*" />
           </label>
           <label>
             Accès SSH

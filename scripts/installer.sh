@@ -6,6 +6,7 @@
 #   sudo scripts/installer.sh --ref <commit>     # une version précise (branche, étiquette ou commit)
 #   sudo scripts/installer.sh --port 8790 --host 127.0.0.1
 #   sudo scripts/installer.sh --sans-service     # construit seulement, sans systemd
+#   sudo scripts/installer.sh --dossier /srv/claude-remote   # un autre dossier que /opt/claude-remote
 #   sudo scripts/installer.sh --relais           # machine pilotée par SSH : la commande seule, sans interface
 #   sudo scripts/installer.sh --relais --conteneur   # la même, mais dans l'image (Podman ou Docker)
 #   sudo scripts/installer.sh --desinstaller     # retire le service (garde la base et le code)
@@ -34,7 +35,9 @@ while [ $# -gt 0 ]; do
     --relais) relais=1 service=0 ;;
     --conteneur) conteneur=1 ;;
     --desinstaller) desinstaller=1 ;;
-    -h|--help) sed -n 2,17p "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help)  # lancé par `curl … | bash`, $0 n'est pas le script : on renvoie à son en-tête
+      if [ -f "$0" ]; then sed -n 2,19p "$0" | sed 's/^# \{0,1\}//'; else echo "Options : voir l'en-tête de $DEPOT_URL (scripts/installer.sh)"; fi
+      exit 0 ;;
     *) echo "Option inconnue : $1 (voir --help)" >&2; exit 2 ;;
   esac
   shift

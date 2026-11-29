@@ -52,6 +52,24 @@ ASK = [
     "git commit -m x",
     "env rm -rf /tmp/x",
     "chmod 600 key",
+    # commandes de lecture qui, avec certaines options, écrivent ou changent la machine
+    "git -c core.fsmonitor='touch /tmp/x' status",
+    "git diff --output=/etc/x",
+    "git remote remove origin",
+    "find / -fprintf /tmp/x %p",
+    "sed '1e id' notes.txt",
+    "sed 's/a/b/e' notes.txt",
+    "sed -n '1w /tmp/copie' notes.txt",
+    "sort -uo /etc/hosts liste",
+    "uniq entree sortie",
+    "tree -o /etc/x",
+    "yq -i '.a = 1' x.yaml",
+    "date -s 2020-01-01",
+    "hostnamectl set-hostname autre",
+    "timedatectl set-timezone UTC",
+    "journalctl --vacuum-size=1M",
+    "dmesg -C",
+    "ss -K dst 10.0.0.2",
 ]
 
 READ = [
@@ -78,6 +96,17 @@ READ = [
     "sed -n 1,20p README.md",
     "LANG=C df -h",
     "sudo journalctl -b -p err",
+    "sed -n '/error/p' app.log",
+    "sed 's/a/b/g' notes.txt",
+    "sort -n -k2 liste",
+    "uniq -c liste",
+    "date +%s",
+    "hostnamectl",
+    "timedatectl status",
+    "dmesg -T",
+    "ss -tlnp",
+    "git remote -v",
+    "tree -L 2",
     "",
 ]
 
@@ -113,6 +142,22 @@ def test_identifiants_claude_jamais_lus() -> None:
     assert classify("Read", {"file_path": "/root/.claude/.credentials.json"}).decision == "deny"
     assert classify("Glob", {"pattern": "**/*", "path": "/home/me/.claude"}).decision == "deny"
     assert classify("Read", {"file_path": "/root/claude-remote/CLAUDE.md"}).decision == "allow"
+
+
+def test_atelier_lu_et_ecrit_avec_accord() -> None:
+    """Une demande d'atelier fait lire puis modifier par Claude un agent, une skill ou le CLAUDE.md du compte ;
+    le reste de ~/.claude reste hors d'atteinte, même par un détour `..`."""
+    for chemin in (
+        "/root/.claude/agents/reseau.md",
+        "/root/.claude/skills/stockage/SKILL.md",
+        "/root/.claude/CLAUDE.md",
+    ):
+        assert classify("Read", {"file_path": chemin}).decision == "allow", chemin
+        assert classify("Write", {"file_path": chemin, "content": "x"}).decision == "ask", chemin
+    assert classify_command("cat ~/.claude/agents/reseau.md").decision == "allow"
+    for chemin in ("/root/.claude/agents/../.credentials.json", "/root/.claude/skills/../settings.json",
+                   "/root/.claude/settings.json", "/root/.claude/CLAUDE.md.bak"):  # fmt: skip
+        assert classify("Read", {"file_path": chemin}).decision == "deny", chemin
 
 
 def test_ecriture_selon_le_mode() -> None:

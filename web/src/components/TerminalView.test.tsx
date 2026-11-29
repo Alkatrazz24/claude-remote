@@ -27,7 +27,7 @@ describe("terminal de secours", () => {
   it("lance la connexion de Claude Code à la place du shell", () => {
     const url = new URL(terminalUrl("poste", 80, 24, "connexion"));
     expect(url.searchParams.get("action")).toBe("connexion");
-    expect(new URL(terminalUrl("s01", 80, 24)).searchParams.has("action")).toBe(false);
+    expect(new URL(terminalUrl("serveur-a", 80, 24)).searchParams.has("action")).toBe(false);
   });
 
   it("dit où en est Claude Code après l'action", () => {

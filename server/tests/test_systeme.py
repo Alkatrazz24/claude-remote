@@ -149,7 +149,7 @@ def test_scripts_valides() -> None:
     assert "-n 2000 " in script_journaux(None, 10**6)
     assert script_redemarrage(None) == "systemctl reboot" and script_redemarrage("03:30") == "shutdown -r 03:30"
     assert "--security" in script_mises_a_jour(True) and "unattended-upgrade" in script_mises_a_jour(True)
-    for mauvais in ("a;reboot", "x'y", "", "a b", "$(id)"):
+    for mauvais in ("a;reboot", "x'y", "", "a b", "$(id)", "--all", "-a", "web\n"):
         with pytest.raises(ValueError):
             script_service("restart", mauvais)
         with pytest.raises(ValueError):

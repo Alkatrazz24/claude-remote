@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { api } from "../api";
-import { entree, etat, gpu, s01 } from "../supervision.fixtures";
+import { entree, etat, gpu, serveurA } from "../supervision.fixtures";
 import type { EtatMachine } from "../types";
 import { ToastProvider } from "./bits";
 import { chaleur, LogicielsTab, ReseauTab, TableauTab } from "./ClusterTabs";
@@ -19,17 +19,17 @@ const etats = {
 };
 
 test("carte de chaleur : une ligne par machine, les cases suivent la charge", () => {
-  render(<TableauTab membres={[s01, gpu]} etats={etats} alertes={[]} />);
+  render(<TableauTab membres={[serveurA, gpu]} etats={etats} alertes={[]} />);
   expect(screen.getByTitle("CPU : 95 %").querySelector("span")?.getAttribute("style")).toContain("var(--crit)");
   expect(screen.getAllByTitle("GPU : inconnu")).toHaveLength(2);
   expect(chaleur(50)).toContain("color-mix");
 });
 
 test("logiciels : une version différente ressort, ports regroupés", () => {
-  render(<LogicielsTab membres={[s01, gpu]} etats={etats} alertes={[]} />);
+  render(<LogicielsTab membres={[serveurA, gpu]} etats={etats} alertes={[]} />);
   expect(screen.getByText("2.1.0")).toHaveStyle({ fontWeight: "600" });
   expect(screen.getByText("5.2.1")).not.toHaveStyle({ fontWeight: "600" });
-  render(<ReseauTab membres={[s01, gpu]} etats={etats} alertes={[]} />);
+  render(<ReseauTab membres={[serveurA, gpu]} etats={etats} alertes={[]} />);
   expect(screen.getByText("22 · sshd").parentElement).toHaveTextContent("cluster-a, gpu-1");
 });
 
@@ -41,7 +41,7 @@ test("fiche machine : redémarrer demande un second clic, puis l'action part", a
     <ToastProvider>
       <MachineView
         machine={gpu}
-        machines={[s01, gpu]}
+        machines={[serveurA, gpu]}
         sessions={[]}
         etat={etats["gpu-1"]}
         etats={etats}

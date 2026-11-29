@@ -236,7 +236,9 @@ def _serve(args: argparse.Namespace) -> int:
     app = create_app(
         manager, token=token, web_dir=args.web, acces=Acces(ssh=ssh, cle=cle), supervision=supervision, surveiller=60
     )
-    uvicorn.run(app, host=args.host, port=args.port)
+    from .origine import proteger
+
+    uvicorn.run(proteger(app, local_seulement=token is None), host=args.host, port=args.port)
     return 0
 
 
@@ -260,7 +262,10 @@ def _client(args: argparse.Namespace) -> int:
     for sid in client.serveurs:
         print(f"  {sid} : http://127.0.0.1:{args.port}/s/{sid}/")
     # Toujours sur la boucle locale : le client n'a pas de mot de passe à lui, ceux des serveurs suffisent.
-    uvicorn.run(create_client_app(client, web_dir=args.web), host="127.0.0.1", port=args.port)
+    from .origine import proteger
+
+    app = proteger(create_client_app(client, web_dir=args.web), local_seulement=True)
+    uvicorn.run(app, host="127.0.0.1", port=args.port)
     return 0
 
 

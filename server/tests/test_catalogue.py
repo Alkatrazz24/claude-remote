@@ -91,9 +91,9 @@ async def test_installer_en_lot(
     cle, known = cle_app(tmp_path / "app"), tmp_path / "known_hosts"
     store = Store()
     store.add_machine(Machine(id="poste", name="poste", role=MachineRole.CONTACT))
-    s01 = Machine(id="s01", name="s01", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
-    store.add_machine(s01)
-    await poser_cle(s01, None, MOT_DE_PASSE, cle, known)
+    serveur_a = Machine(id="serveur-a", name="serveur-a", role=MachineRole.RELAY, ssh_target=f"root@127.0.0.1:{port}")
+    store.add_machine(serveur_a)
+    await poser_cle(serveur_a, None, MOT_DE_PASSE, cle, known)
     app = create_app(
         SessionManager(store, lambda _m: FakeRunner()), acces=Acces(ssh=["ssh"], cle=cle, known_hosts=known)
     )
@@ -104,20 +104,20 @@ async def test_installer_en_lot(
         assert [e["nom"] for e in cat["elements"] if e["source"] != "claude-remote"] == ["systemd"]
         assert cat["plugins"][0]["id"] == "playwright@officiel" and cat["erreur_plugins"] is None
 
-        # La skill dans le ~/.claude de s01 et du poste, puis dans un dossier de projet de s01.
-        lot = {"genre": "skills", "nom": "systemd", "machines": ["s01", "poste"]}
+        # La skill dans le ~/.claude de serveur-a et du poste, puis dans un dossier de projet de serveur-a.
+        lot = {"genre": "skills", "nom": "systemd", "machines": ["serveur-a", "poste"]}
         r = await c.post("/api/catalogue/installer", json=lot)
         assert r.json() == [
-            {"machine_id": "s01", "ok": True, "erreur": None},
+            {"machine_id": "serveur-a", "ok": True, "erreur": None},
             {"machine_id": "poste", "ok": True, "erreur": None},
         ]
         assert (maison / ".claude/skills/systemd/SKILL.md").read_text() == SKILL
         assert (poste / ".claude/skills/systemd/SKILL.md").read_text() == SKILL
-        r = await c.post("/api/catalogue/installer", json={**lot, "machines": ["s01"], "dossier": "/projet"})
+        r = await c.post("/api/catalogue/installer", json={**lot, "machines": ["serveur-a"], "dossier": "/projet"})
         assert r.json()[0]["ok"], r.text
         assert (maison / "projet/.claude/skills/systemd/SKILL.md").is_file()
 
-        inv = (await c.get("/api/machines/s01/inventaire")).json()
+        inv = (await c.get("/api/machines/serveur-a/inventaire")).json()
         assert [(s["nom"], s["version"], s["dossier"]) for s in inv["skills"]] == [
             ("systemd", "1.4.0", "~"),
             ("systemd", "1.4.0", "/projet"),
@@ -129,17 +129,19 @@ async def test_installer_en_lot(
         # Plugins : installés par `claude plugin install`, au besoin pour un projet ; l'échec d'une machine est dit.
         r = await c.post(
             "/api/catalogue/installer",
-            json={"genre": "plugins", "nom": "playwright@officiel", "machines": ["s01", "poste"]},
+            json={"genre": "plugins", "nom": "playwright@officiel", "machines": ["serveur-a", "poste"]},
         )
         assert all(x["ok"] for x in r.json()), r.text
         assert "installé playwright@officiel" in (maison / "plugins.log").read_text()
         assert "installé playwright@officiel" in (poste / "plugins.log").read_text()
-        r = await c.post("/api/catalogue/installer", json={"genre": "plugins", "nom": "refus", "machines": ["s01"]})
-        assert r.json() == [{"machine_id": "s01", "ok": False, "erreur": "Erreur : plugin introuvable"}]
+        r = await c.post(
+            "/api/catalogue/installer", json={"genre": "plugins", "nom": "refus", "machines": ["serveur-a"]}
+        )
+        assert r.json() == [{"machine_id": "serveur-a", "ok": False, "erreur": "Erreur : plugin introuvable"}]
 
         # Garde-fous : nom de plugin, dossier, élément absent du catalogue.
         assert (
-            await c.post("/api/catalogue/installer", json={"genre": "plugins", "nom": "a;b", "machines": ["s01"]})
+            await c.post("/api/catalogue/installer", json={"genre": "plugins", "nom": "a;b", "machines": ["serveur-a"]})
         ).status_code == 422
         assert (await c.post("/api/catalogue/installer", json={**lot, "dossier": "/a/../b"})).json()[0]["ok"] is False
         assert (await c.post("/api/catalogue/installer", json={**lot, "nom": "absent"})).status_code == 404
@@ -147,9 +149,9 @@ async def test_installer_en_lot(
         # Importer depuis une machine, puis retirer du catalogue.
         (maison / ".claude/agents").mkdir(parents=True)
         (maison / ".claude/agents/reseau.md").write_text("---\ndescription: Réseau\n---\nConsignes")
-        r = await c.post("/api/catalogue/agents/reseau/importer/s01")
-        assert r.status_code == 200 and r.json()["source"] == "s01" and r.json()["description"] == "Réseau"
-        assert (await c.post("/api/catalogue/agents/absent/importer/s01")).status_code == 404
+        r = await c.post("/api/catalogue/agents/reseau/importer/serveur-a")
+        assert r.status_code == 200 and r.json()["source"] == "serveur-a" and r.json()["description"] == "Réseau"
+        assert (await c.post("/api/catalogue/agents/absent/importer/serveur-a")).status_code == 404
         assert (await c.post("/api/catalogue/skills/systemd/importer/poste")).json()["source"] == "poste"
         assert (await c.delete("/api/catalogue/agents/reseau")).status_code == 204
         assert (await c.delete("/api/catalogue/agents/reseau")).status_code == 404

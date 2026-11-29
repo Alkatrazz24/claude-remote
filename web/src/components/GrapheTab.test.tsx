@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { api } from "../api";
-import { etat, gpu, s01 } from "../supervision.fixtures";
+import { etat, gpu, serveurA } from "../supervision.fixtures";
 import { GrapheTab } from "./GrapheTab";
 
 afterEach(() => vi.restoreAllMocks());
@@ -10,7 +10,7 @@ function rendre(onCreated = vi.fn()) {
   const e2 = etat("gpu-1");
   e2.systeme!.ports = [{ adresse: "0.0.0.0:11434", processus: "ollama" }];
   e2.systeme!.en_echec = ["dcgm.service"];
-  render(<GrapheTab membres={[s01, gpu]} etats={{ "cluster-a": etat("cluster-a"), "gpu-1": e2 }} skills={["graphify"]} onCreated={onCreated} />);
+  render(<GrapheTab membres={[serveurA, gpu]} etats={{ "cluster-a": etat("cluster-a"), "gpu-1": e2 }} skills={["graphify"]} onCreated={onCreated} />);
   return onCreated;
 }
 
