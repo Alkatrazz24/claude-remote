@@ -2,11 +2,12 @@
 
 Lance et suit des sessions Claude Code sur les machines du cluster, avec ton propre abonnement Claude.
 
-**État : jalon 6.** API, base SQLite, arbre des sessions (principale, sous-sessions, forks,
-indépendantes), flux en direct par WebSocket, un **faux Claude** pour les tests, l'**exécuteur réel**
-qui pilote Claude Code avec le Claude Agent SDK, et l'**interface web** (`../web`), servie par ce même
-serveur une fois construite. L'orchestrateur propose des sous-sessions (jalon 4) et chaque outil passe
-par un **garde-fou** avec demandes d'accord (jalon 5).
+API, base SQLite, arbre des sessions (principale, sous-sessions, forks, indépendantes), flux en direct par
+WebSocket, un **faux Claude** pour les tests, l'**exécuteur réel** qui pilote Claude Code avec le Claude Agent SDK,
+l'accès SSH aux machines (clés, terminal, atelier), la supervision, et l'**interface web** (`../web`), servie par ce
+même serveur une fois construite. Chaque outil passe par un **garde-fou** avec demandes d'accord.
+
+Présentation du produit : [README](../README.md). Installation : [docs/installation.md](../docs/installation.md).
 
 ## Relais
 
@@ -21,9 +22,9 @@ Pour ajouter un relais :
 1. Sur le relais : installer claude-remote (la commande `claude-remote` doit être dans le `PATH` de la
    connexion SSH) et Claude Code, puis s'y connecter une fois (`claude` puis `/login`).
 2. Sur le nœud de contact : une clé SSH qui ouvre le relais sans mot de passe (`BatchMode=yes`).
-3. Déclarer le relais : `claude-remote serve --relay worker-1=root@10.0.0.2` (répétable), ou
+3. Déclarer le relais : `claude-remote serve --relay worker-1=root@worker-1` (répétable), ou
    `POST /api/machines`. Un nœud joint en rebond par une autre machine (`ssh -J`) :
-   `--relay gpu-1=root@10.0.0.61,via=root@10.0.0.1`, ou `ssh_via` dans l'API. Une autre clé que celle par
+   `--relay gpu-1=root@gpu-1,via=root@serveur-a`, ou `ssh_via` dans l'API. Une autre clé que celle par
    défaut : `--ssh "ssh -i ~/.ssh/ma_cle"`.
 
 Si le canal tombe, le tour en cours s'arrête en erreur ; le message suivant rouvre le canal et reprend
@@ -56,7 +57,13 @@ Avant chaque outil, le hook `PreToolUse` demande au garde-fou (`src/claude_remot
 |---|---|---|
 | passe | lecture seule | `Read`, `Grep`, `cat`, `ls`, `systemctl status`, `kubectl get` |
 | attend ton accord | tout ce qui modifie la machine | `dnf install`, `systemctl restart`, `Write`, une commande inconnue |
-| refusé sans appel | irréversible, ou identifiants Claude | `mkfs`, `wipefs`, `dd of=/dev/…`, `rm -rf /`, `~/.claude/` |
+| refusé sans appel | irréversible, ou identifiants Claude | `mkfs`, `wipefs`, `dd of=/dev/…`, `rm -rf /`, `~/.claude/` (sauf l'atelier) |
+
+L'atelier du compte (`~/.claude/agents/`, `~/.claude/skills/`, `~/.claude/CLAUDE.md`) se lit librement et s'écrit
+avec un accord : c'est ce que fait une demande d'atelier. Le reste de `~/.claude` (identifiants, réglages,
+historique) reste refusé, même par un détour `..`. Une commande de lecture qui écrirait avec certaines options
+(`sort -o`, `sed …e`, `git -c …`, `find -fprint…`, `date -s`, `hostnamectl set-…`, `journalctl --vacuum…`) demande
+aussi l'accord.
 
 Une commande Bash ne passe seule que si chacun de ses morceaux (`|`, `;`, `&&`) est connu en lecture
 seule, sans redirection vers un fichier. En mode « Accepter les modifications », les écritures dans le
@@ -113,16 +120,42 @@ Les appels API passent `Authorization: Bearer <mot de passe>` ; le WebSocket `/w
 
 ## API
 
+La liste complète, avec les schémas, est servie par le serveur sur `/docs`. Les principales :
+
 | Méthode | Chemin | Rôle |
 |---|---|---|
 | GET | `/api/health` | état du serveur (sans mot de passe) |
-| GET / POST | `/api/machines` | machines où Claude Code tourne |
+| GET / POST / DELETE | `/api/machines` · `/api/machines/{id}` | machines : serveurs, nœuds, relais |
+| POST | `/api/machines/{id}/test` · `/api/machines/{id}/cle` | tester la connexion SSH, poser la clé de l'app |
+| GET / PUT / DELETE | `/api/cles` · `/api/cles/{nom}` · `/api/machines/{id}/cles` | clé de l'app, banque de clés, clés d'une machine |
+| POST | `/api/cles/{nom}/installer` · `/api/cles/{nom}/retirer` | poser ou retirer une clé sur plusieurs machines |
+| GET / PUT / DELETE | `/api/machines/{id}/atelier[/{genre}/{nom}]` | agents, skills et `CLAUDE.md` du compte SSH, par SFTP |
+| POST | `/api/machines/{id}/atelier/demande` | faire modifier l'atelier par le Claude de la machine (écriture avec accord) |
+| GET / PUT / POST | `/api/catalogue…` · `/api/machines/{id}/inventaire` | catalogue de skills, agents et plugins, installation en lot |
+| GET | `/api/machines/{id}/services` | services systemd, conteneurs et ports en écoute, en lecture seule |
+| GET | `/api/etats` · `/api/machines/{id}/systeme` | dernier relevé de chaque machine, relecture immédiate |
+| GET | `/api/machines/{id}/mesures?periode=1h\|24h\|7j` | historique CPU, mémoire, disque, réseau (8 jours gardés) |
+| GET / POST | `/api/alertes` · `/api/alertes/{id}/sourdine` | alertes en cours, les faire taire quelques heures |
+| GET | `/api/machines/{id}/journaux?unite=…` | dernières lignes de journalctl |
+| POST | `/api/machines/{id}/services/{nom}/{action}` (et conteneurs, redémarrage, mises à jour) | actions notées dans `/api/journal` |
+| GET / PUT / POST | `/api/equipe` · `/api/equipe/{serveur}/{domaine}[/ouvrir]` | l'équipe Claude d'un serveur : réglages, ouvrir la session dédiée |
+| POST | `/api/principal` · `/api/app` | session principale, session « Claude Remote » |
 | GET | `/api/sessions` · `/api/sessions/tree` | sessions, à plat ou en arbre |
 | POST | `/api/sessions` | démarrer une session (`principal`, `sub`, `fork`, `independent`) |
 | GET | `/api/sessions/{id}` · `/api/sessions/{id}/events?after=N` | une session, son historique |
-| POST | `/api/sessions/{id}/messages` | envoyer un message |
-| POST | `/api/sessions/{id}/fork` | forker (historique copié, session d'origine intacte) |
+| POST | `/api/sessions/{id}/messages` · `/fork` · `/clore` · `/review` | message, fork, clôture avec compte rendu, review ponytail |
+| GET / POST | `/api/approvals` · `/api/approvals/{id}` | demandes d'accord, y répondre |
 | WS | `/ws` | sessions et événements en direct |
+| WS | `/ws/terminal/{id}` · `/ws/installer/{id}` | terminal de secours, installation en direct |
+
+Le relevé de chaque machine (toutes les minutes, en lecture seule, une seule commande SSH) couvre système, CPU,
+mémoire, disques, interfaces, ports, GPU (`nvidia-smi`), mises à jour en attente, redémarrage requis, services en
+échec et versions des logiciels courants. Le poste n'est pas relevé. Les noms de services et de conteneurs sont
+vérifiés avant d'être passés à la machine.
+
+Un WebSocket ouvert depuis une page n'est accepté que si la page vient de l'interface elle-même (`Origin` égal à
+`Host`), et sans mot de passe seules les adresses de la boucle locale sont acceptées
+(`src/claude_remote/origine.py`) : un autre site ouvert dans le navigateur n'atteint ni l'API ni les terminaux.
 
 ## Règles de l'arbre
 
