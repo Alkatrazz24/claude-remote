@@ -28,7 +28,10 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [cloture, setCloture] = useState(false);
-  const bottom = useRef<HTMLDivElement>(null);
+  const fil = useRef<HTMLDivElement>(null);
+  // Le fil suit les nouveaux messages tant qu'on est en bas ; si on remonte lire, il ne bouge plus.
+  const [enBas, setEnBas] = useState(true);
+  const [nouveaux, setNouveaux] = useState(0);
   const machine = machines.find((m) => m.id === s.machine_id);
   const color = machineColor(machines, s.machine_id);
   const parent = s.parent_id ? sessions.find((x) => x.id === s.parent_id) : undefined;
@@ -51,9 +54,33 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
     toast(decision === "approved" ? "Sous-session lancée" : "Proposition refusée");
   };
 
+  const allerEnBas = (doux = true) => {
+    const el = fil.current;
+    if (el) el.scrollTo?.({ top: el.scrollHeight, behavior: doux ? "smooth" : "auto" });
+    setNouveaux(0);
+  };
+  // Nouvelle session ouverte : directement au dernier message.
   useEffect(() => {
-    bottom.current?.scrollIntoView?.({ block: "end", behavior: "smooth" });
-  }, [events?.length, s.status]);
+    setEnBas(true);
+    setNouveaux(0);
+    requestAnimationFrame(() => allerEnBas(false));
+  }, [s.id]);
+  const nb = events?.length ?? 0;
+  const vu = useRef(nb);
+  useEffect(() => {
+    const plus = nb - vu.current;
+    vu.current = nb;
+    if (enBas) allerEnBas();
+    else if (plus > 0) setNouveaux((n) => n + plus);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seulement à l'arrivée d'événements
+  }, [nb, s.status]);
+  const surDefilement = () => {
+    const el = fil.current;
+    if (!el) return;
+    const bas = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+    setEnBas(bas);
+    if (bas) setNouveaux(0);
+  };
 
   async function send() {
     const t = text.trim();
@@ -133,7 +160,7 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
       </div>
       <div className="sess">
         <div className="chat">
-          <div className="msgs" aria-live="polite">
+          <div className="msgs" aria-live="polite" ref={fil} onScroll={surDefilement}>
             {copied.length > 0 && parent && (
               <div className="history" aria-label={`Historique copié de « ${parent.title} »`}>
                 <Thread events={copied} machineName={machine?.name ?? s.machine_id} color={color} running={false} sessions={sessions} history />
@@ -156,7 +183,11 @@ export function SessionView({ session: s, sessions, machines, events, parentEven
             {events?.length === 0 && s.kind === "fork" && (
               <p className="note">Écris ci-dessous pour poursuivre cette branche.</p>
             )}
-            <div ref={bottom} />
+            {!enBas && (
+              <button type="button" className="btn small en-bas" onClick={() => allerEnBas()}>
+                ↓ {nouveaux > 0 ? `${nouveaux} nouveau${nouveaux > 1 ? "x" : ""}` : "Aller en bas"}
+              </button>
+            )}
           </div>
           <form
             className="composer"

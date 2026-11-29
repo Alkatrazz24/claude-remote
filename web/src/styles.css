@@ -482,3 +482,14 @@ details.doc summary { cursor: pointer }
 .jauge.haute { color: var(--warn) }
 .repere { display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: .78rem; margin: 6px 0 }
 .repere::before, .repere::after { content: ""; flex: 1; border-top: 1px dashed var(--line) }
+
+/* Une longue session se lit dans son cadre : le fil défile seul (molette), la saisie et le panneau restent en
+   place. Sur écran étroit, la page défile normalement. */
+@media (min-width: 1001px) {
+  main:has(> .screen > .sess) { height: calc(100dvh - 16px); min-height: 0 }
+  .sess .chat { min-height: 0 }
+  .sess .msgs { overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable }
+  .sess .msgs > * { flex-shrink: 0 } /* sans quoi les blocs se tassent au lieu de défiler */
+  .sess .side { overflow-y: auto; min-height: 0 }
+}
+.msgs .en-bas { position: sticky; bottom: 8px; align-self: center; margin-top: auto; z-index: 3; box-shadow: var(--shadow-2); border-radius: 999px }

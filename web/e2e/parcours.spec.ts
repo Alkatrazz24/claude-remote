@@ -45,6 +45,31 @@ test("changer de modèle et d'effort en pleine discussion, et voir le contexte",
   await expect(page.locator(".side")).toContainText(/Compactions\d\d:\d\d \(auto/);
 });
 
+test("une longue session se lit à la molette : le fil ne ramène pas en bas", async ({ page }) => {
+  await page.goto("/");
+  const fil = page.locator(".msgs");
+  await expect(page.getByText("Contexte compacté, je continue avec le résumé.")).toBeVisible();
+  for (let i = 1; (await fil.evaluate((el) => el.scrollHeight <= el.clientHeight)) && i < 8; i++) {
+    await page.getByLabel(/Message à/).fill(`Remplissage ${i}`);
+    await page.getByRole("button", { name: "Envoyer" }).click();
+    await expect(page.getByText(`Reçu : Remplissage ${i}`)).toBeVisible();
+    await expect(page.locator(".head .pill")).toHaveText("attend ton message");
+  }
+  await expect(page.getByRole("button", { name: "Envoyer" })).toBeInViewport(); // la saisie reste à l'écran
+  await page.waitForTimeout(600); // la fin du défilement doux vers le dernier message
+  await fil.evaluate((el) => el.scrollTo({ top: 0 }));
+  await expect(page.getByRole("button", { name: /Aller en bas/ })).toBeVisible();
+  await page.getByLabel(/Message à/).fill("Pendant que je relis");
+  await page.getByRole("button", { name: "Envoyer" }).click();
+  await expect(page.getByRole("button", { name: /\d+ nouveaux?/ })).toBeVisible();
+  // On n'a pas été ramené en bas : on lit toujours le haut du fil.
+  expect(await fil.evaluate((el) => el.scrollTop)).toBeLessThan(100);
+  await expect(page.locator(".head .pill")).toHaveText("attend ton message");
+  await page.getByRole("button", { name: /\d+ nouveaux?/ }).click();
+  await expect(page.getByText("Reçu : Pendant que je relis")).toBeInViewport();
+  await expect(page.locator(".en-bas")).toHaveCount(0);
+});
+
 test("forker ici crée une branche sans toucher à l'origine", async ({ page }) => {
   await page.goto("/"); // l'écran par défaut est la principale ouverte
   await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
