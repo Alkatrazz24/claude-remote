@@ -19,7 +19,7 @@ from fastapi.requests import Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__
+from . import __version__, securite
 from .acces import (
     Acces,
     AccesError,
@@ -86,6 +86,7 @@ from .models import (
     CleSsh,
     CleTexte,
     Cloture,
+    DiagnosticSecurite,
     EntreeJournal,
     EtatMachine,
     Event,
@@ -106,6 +107,7 @@ from .models import (
     PrincipalCreate,
     Reglages,
     ResultatInstallation,
+    Securite,
     Services,
     Session,
     SessionCreate,
@@ -116,6 +118,7 @@ from .models import (
     Variante,
     VarianteDemande,
     VarianteTexte,
+    VerificationSecurite,
 )
 from .systeme import (
     LIBELLES,
@@ -837,6 +840,34 @@ def create_app(
         s = manager.get(session_id)
         return await manager.fork(
             session_id, ForkCreate(title=f"Review ponytail · {s.title}"[:120], prompt=REVUE_PONYTAIL)
+        )
+
+    # --- sécurité : diagnostic d'une machine par Claude, en lecture seule ------------------------
+    @app.get("/api/securite", dependencies=api)
+    async def get_securite() -> Securite:
+        return Securite(
+            verifications=[
+                VerificationSecurite(id=k, titre=v.titre, detail=v.consigne) for k, v in securite.VERIFICATIONS.items()
+            ],
+            agent=securite.AGENT,
+            skills=list(securite.SKILLS),
+        )
+
+    @app.post("/api/securite/diagnostic", status_code=201, dependencies=api)
+    async def diagnostic_securite(data: DiagnosticSecurite) -> Session:
+        """Ouvre une session de diagnostic sur la machine choisie. Sur un nœud qui a Claude Code, Claude tourne sur
+        le nœud lui-même : depuis son serveur, chaque commande passerait par SSH et demanderait un accord."""
+        m = _machine(data.machine_id)
+        choix = list(dict.fromkeys(data.verifications))
+        return await manager.create(
+            SessionCreate(
+                kind=SessionKind.INDEPENDENT,
+                machine_id=m.id,
+                title=f"{securite.TITRE} · {m.name}"[:120],
+                prompt=securite.premier_message(m, choix, data.message),
+                on_node=m.kind is MachineKind.NOEUD and bool(m.claude_code_version),
+                reglages=Reglages(consignes=securite.consignes(m, choix)),
+            )
         )
 
     @app.get("/api/sessions", dependencies=api)

@@ -374,3 +374,17 @@ export interface MembreEquipe {
   contexte: string;
   memoire: string;
 }
+
+/** Une vérification du diagnostic de sécurité (fuites, permissions, ports, clés SSH…). */
+export interface VerificationSecurite {
+  id: string;
+  titre: string;
+  detail: string;
+}
+
+/** La rubrique Sécurité : les vérifications proposées, l'agent et les skills qui les portent. */
+export interface Securite {
+  verifications: VerificationSecurite[];
+  agent: string;
+  skills: string[];
+}

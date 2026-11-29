@@ -71,26 +71,29 @@ SOURCE_SELECTION = "claude-remote"
 
 
 def semer_selection(store: Store) -> list[str]:
-    """Met dans le catalogue les skills choisies par claude-remote (`selection/skills/*/SKILL.md`).
+    """Met dans le catalogue les skills et agents choisis par claude-remote (`selection/skills/*/SKILL.md`,
+    `selection/agents/*.md`).
 
-    Une skill déjà semée n'est remise que si le dépôt en a une version plus récente, et seulement si la
-    personne ne l'a ni retirée ni modifiée depuis. Renvoie les noms ajoutés ou mis à jour."""
+    Un élément déjà semé n'est remis que si le dépôt en a une version plus récente, et seulement si la
+    personne ne l'a ni retiré ni modifié depuis. Renvoie les noms ajoutés ou mis à jour."""
     semees = store.selection_semee()
     faits = []
-    for fichier in sorted(SELECTION.glob("skills/*/SKILL.md")):
-        e = element("skills", fichier.parent.name, fichier.read_text(encoding="utf-8"), SOURCE_SELECTION)
+    fichiers = [("skills", f.parent.name, f) for f in sorted(SELECTION.glob("skills/*/SKILL.md"))]
+    fichiers += [("agents", f.stem, f) for f in sorted(SELECTION.glob("agents/*.md"))]
+    for genre, nom, fichier in fichiers:
+        e = element(genre, nom, fichier.read_text(encoding="utf-8"), SOURCE_SELECTION)
         version = e.version or "0"
-        avant = semees.get(("skills", e.nom))
-        actuel = store.get_catalogue("skills", e.nom)
+        avant = semees.get((genre, e.nom))
+        actuel = store.get_catalogue(genre, e.nom)
         if avant is not None and (
             _version(version) <= _version(avant) or actuel is None or actuel.source != SOURCE_SELECTION
         ):
-            continue  # déjà là, retirée ou remplacée par la personne
+            continue  # déjà là, retiré ou remplacé par la personne
         if avant is None and actuel is not None:
-            store.marquer_semee("skills", e.nom, version)  # la personne a déjà la sienne : on n'y touche pas
+            store.marquer_semee(genre, e.nom, version)  # la personne a déjà le sien : on n'y touche pas
             continue
         store.put_catalogue(e)
-        store.marquer_semee("skills", e.nom, version)
+        store.marquer_semee(genre, e.nom, version)
         faits.append(e.nom)
     return faits
 
