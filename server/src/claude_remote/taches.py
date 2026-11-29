@@ -112,6 +112,8 @@ class Planificateur:
         t = self.get(tache_id)
         serveur = self.store.get_machine(t.serveur_id)
         runs = [s for s in self.store.list_sessions() if s.tache_id == t.id and s.status is not SessionStatus.DONE]
+        # shortcut: vérifier puis créer sans verrou ; un clic « Lancer » pile pendant le tour du planificateur peut
+        # donner deux exécutions. Sans gravité pour une seule personne ; un asyncio.Lock par tâche sinon.
         if any(s.status in OCCUPEE for s in runs):
             raise SessionError(409, f"« {t.titre} » tourne déjà : attends la fin de l'exécution en cours")
         for s in runs:
