@@ -128,6 +128,20 @@ Pour savoir ce qui tourne sur un serveur ou un nœud, `/api/machines/<id>/servic
 SSH, ses services systemd (actifs, arrêtés, en échec, installés), ses conteneurs (Podman, Docker) et ses ports
 en écoute. Les services courants (Grafana, Prometheus, Node exporter, Slurm, NFS…) sont repérés par leur nom.
 
+Le serveur relève aussi chaque serveur et nœud toutes les minutes, en lecture seule et en une seule commande
+SSH : système, CPU, mémoire, disques, interfaces, ports, GPU (nvidia-smi), mises à jour en attente,
+redémarrage requis, services en échec et versions des logiciels courants. Le poste n'est pas relevé.
+
+- `/api/etats` : le dernier état de chaque machine ; `/api/machines/<id>/systeme` la relit tout de suite.
+- `/api/machines/<id>/mesures?periode=1h|24h|7j` : l'historique CPU, mémoire, disque et réseau (8 jours gardés).
+- `/api/alertes` : machine injoignable, service en échec, disque à 85 % ou plus, mises à jour de sécurité,
+  redémarrage requis. `POST /api/alertes/<id>/sourdine` les fait taire quelques heures.
+- `/api/machines/<id>/journaux?unite=…` : les dernières lignes de journalctl.
+- Actions, notées dans `/api/journal` avec leur sortie et diffusées en direct : démarrer, arrêter ou
+  redémarrer un service (`POST …/services/<nom>/<action>`) ou un conteneur, redémarrer la machine (tout de suite
+  ou à une heure), installer les mises à jour (toutes ou de sécurité seulement). Les noms sont vérifiés avant
+  d'être passés à la machine.
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 

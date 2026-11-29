@@ -168,6 +168,120 @@ class Services(BaseModel):
     en_echec: list[str]  # services en échec
 
 
+# Supervision : l'état d'une machine lu par SSH en lecture seule, son historique, les alertes et le journal.
+class Disque(BaseModel):
+    point: str  # point de montage
+    type: str
+    taille_ko: int
+    utilise_ko: int
+    pourcent: int
+
+
+class Interface(BaseModel):
+    nom: str
+    etat: str  # up, down, unknown
+    vitesse_mbs: int | None = None
+    adresses: list[str] = Field(default_factory=list)
+    rx_octets: int = 0
+    tx_octets: int = 0
+
+
+class Port(BaseModel):
+    adresse: str  # ex. 0.0.0.0:22
+    processus: str | None = None
+
+
+class Gpu(BaseModel):
+    index: int
+    nom: str
+    utilisation: int
+    memoire_utilisee_mio: int
+    memoire_totale_mio: int
+    temperature: int | None = None
+
+
+class MiseAJour(BaseModel):
+    paquet: str
+    version: str = ""
+    securite: bool = False
+
+
+class Systeme(BaseModel):
+    """Ce qu'on sait d'une machine à un instant : système, charge, disques, réseau, logiciels."""
+
+    machine_id: str
+    lu_le: str
+    os: str = ""
+    noyau: str = ""
+    uptime_s: int = 0
+    charge: list[float] = Field(default_factory=list)  # 1, 5 et 15 min
+    coeurs: int = 0
+    cpu: float = 0  # % sur la dernière seconde
+    memoire_totale_ko: int = 0
+    memoire_dispo_ko: int = 0
+    ram: float = 0  # % utilisé
+    disques: list[Disque] = Field(default_factory=list)
+    interfaces: list[Interface] = Field(default_factory=list)
+    ports: list[Port] = Field(default_factory=list)
+    gpus: list[Gpu] = Field(default_factory=list)
+    mises_a_jour: list[MiseAJour] = Field(default_factory=list)
+    redemarrage_requis: bool = False
+    en_echec: list[str] = Field(default_factory=list)  # unités systemd en échec
+    logiciels: dict[str, str] = Field(default_factory=dict)  # nom : version lue
+
+
+class EtatMachine(BaseModel):
+    """Dernière lecture d'une machine supervisée : son système, ou l'erreur qui l'a empêchée."""
+
+    machine_id: str
+    joignable: bool
+    systeme: Systeme | None = None
+    erreur: str | None = None
+    injoignable_depuis: str | None = None
+    lu_le: str | None = None
+
+
+class Mesure(BaseModel):
+    ts: str
+    cpu: float
+    ram: float
+    disque: float  # le disque le plus plein, en %
+    rx_octets: int = 0
+    tx_octets: int = 0
+
+
+class Alerte(BaseModel):
+    id: str  # stable : machine:règle:objet, pour la mettre en sourdine
+    gravite: str  # crit, warn, info
+    machine_id: str
+    titre: str
+    detail: str = ""
+    depuis: str | None = None
+    sourdine_jusqu_a: str | None = None
+
+
+class Sourdine(BaseModel):
+    heures: int = Field(default=24, ge=1, le=24 * 30)
+
+
+class EntreeJournal(BaseModel):
+    """Une action lancée sur une machine, par la personne, par Claude ou par l'app."""
+
+    id: int
+    ts: str
+    qui: str
+    machine_id: str
+    action: str
+    statut: str  # en_cours, ok, erreur
+    sortie: str = ""
+    session_id: str | None = None
+    fin: str | None = None
+
+
+class ActionMiseAJour(BaseModel):
+    securite_seulement: bool = False
+
+
 # Atelier d'un serveur : ses agents, ses skills et sa documentation Claude Code (dans son ~/.claude).
 NOM_ATELIER = r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$"
 

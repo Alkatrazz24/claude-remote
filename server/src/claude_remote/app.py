@@ -7,7 +7,8 @@ import contextlib
 import json
 import re
 import secrets
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -65,7 +66,9 @@ from .models import (
     NOM_ATELIER,
     NOM_CLE,
     PLUGIN_ID,
+    ActionMiseAJour,
     AgentCommun,
+    Alerte,
     Approval,
     ApprovalAnswer,
     Atelier,
@@ -78,6 +81,8 @@ from .models import (
     ClesLot,
     CleSsh,
     CleTexte,
+    EntreeJournal,
+    EtatMachine,
     Event,
     ForkCreate,
     InstallationLot,
@@ -89,6 +94,7 @@ from .models import (
     MachineKind,
     MachineRole,
     MessageCreate,
+    Mesure,
     PrincipalCreate,
     ResultatInstallation,
     Services,
@@ -96,9 +102,22 @@ from .models import (
     SessionCreate,
     SessionKind,
     SessionNode,
+    Sourdine,
     Variante,
     VarianteDemande,
     VarianteTexte,
+)
+from .systeme import (
+    LIBELLES,
+    PERIODES,
+    Supervision,
+    executeur_ssh,
+    reduire,
+    script_conteneur,
+    script_journaux,
+    script_mises_a_jour,
+    script_redemarrage,
+    script_service,
 )
 
 # Au-delà, une installation lancée depuis l'interface est arrêtée (secondes).
@@ -113,14 +132,30 @@ def create_app(
     token: str | None = None,
     web_dir: str | Path | None = None,
     acces: Acces | None = None,
+    supervision: Supervision | None = None,
+    surveiller: float | None = None,
 ) -> FastAPI:
     """`token` : mot de passe local de l'interface. Vide = pas d'authentification
     (uniquement pour le développement ; le service installé en définit toujours un).
     `web_dir` : l'interface construite (`web/dist`), servie à la racine si elle existe.
-    `acces` : la commande ssh et la clé de l'app, pour poser la clé et verifier les machines."""
+    `acces` : la commande ssh et la clé de l'app, pour poser la clé et verifier les machines.
+    `supervision` : qui lit l'état des machines et lance les actions (par défaut : par SSH avec `acces`).
+    `surveiller` : intervalle en secondes de la relève de toutes les machines ; None = pas de relève."""
 
-    app = FastAPI(title="claude-remote", version=__version__)
     store = manager.store
+    if supervision is None and acces is not None:
+        supervision = Supervision(store, executeur_ssh(store, acces.cle, acces.known_hosts), manager.bus.publish)
+
+    @contextlib.asynccontextmanager
+    async def cycle(_: FastAPI) -> AsyncIterator[None]:
+        releve = None
+        if supervision is not None and surveiller:
+            releve = asyncio.create_task(supervision.boucle(surveiller))
+        yield
+        if releve is not None:
+            releve.cancel()
+
+    app = FastAPI(title="claude-remote", version=__version__, lifespan=cycle)
     semer_selection(store)  # les skills choisies par claude-remote, dans le catalogue dès le départ
 
     def check(given: str | None) -> bool:
@@ -601,6 +636,110 @@ def create_app(
                 cwd=maison,
                 on_node=m.role is not MachineRole.CONTACT,
             )
+        )
+
+    # --- supervision : état des machines, historique, alertes, journal des actions -----------
+    def _supervision() -> Supervision:
+        if supervision is None:
+            raise HTTPException(503, "accès SSH non configuré sur ce serveur")
+        return supervision
+
+    def _supervisee(machine_id: str) -> tuple[Supervision, Machine]:
+        sup, m = _supervision(), _machine(machine_id)
+        if m.role is MachineRole.CONTACT:
+            raise HTTPException(409, "le nœud de contact n'est pas lu par SSH")
+        if not m.ssh_target:
+            raise HTTPException(409, f"{m.name} n'a pas de cible SSH")
+        return sup, m
+
+    @app.get("/api/etats", dependencies=api)
+    async def get_etats() -> list[EtatMachine]:
+        """Dernier état connu de chaque machine supervisée (relevé en continu par le serveur)."""
+        ids = {m.id for m in store.list_machines()}  # pas celles retirées depuis leur dernière lecture
+        return [e for e in _supervision().etats.values() if e.machine_id in ids]
+
+    @app.get("/api/machines/{machine_id}/systeme", dependencies=api)
+    async def get_systeme(machine_id: str) -> EtatMachine:
+        """Lit la machine tout de suite, en lecture seule."""
+        sup, m = _supervisee(machine_id)
+        return await sup.lire(m)
+
+    @app.get("/api/machines/{machine_id}/mesures", dependencies=api)
+    async def get_mesures(
+        machine_id: str, periode: Annotated[str, Query(pattern="^(1h|24h|7j)$")] = "1h"
+    ) -> list[Mesure]:
+        _machine(machine_id)
+        depuis = (datetime.now(UTC) - PERIODES[periode]).isoformat(timespec="seconds")
+        return reduire(store.mesures(machine_id, depuis))
+
+    @app.get("/api/alertes", dependencies=api)
+    async def get_alertes() -> list[Alerte]:
+        return _supervision().alertes()
+
+    @app.post("/api/alertes/{alerte_id:path}/sourdine", status_code=204, dependencies=api)
+    async def mettre_sourdine(alerte_id: Annotated[str, FastPath(max_length=300)], data: Sourdine) -> None:
+        fin = datetime.now(UTC) + timedelta(hours=data.heures)
+        store.mettre_sourdine(alerte_id, fin.isoformat(timespec="seconds"))
+
+    @app.delete("/api/alertes/{alerte_id:path}/sourdine", status_code=204, dependencies=api)
+    async def lever_sourdine(alerte_id: Annotated[str, FastPath(max_length=300)]) -> None:
+        store.mettre_sourdine(alerte_id, None)
+
+    @app.get("/api/journal", dependencies=api)
+    async def get_journal(
+        machine: str | None = None, limite: Annotated[int, Query(ge=1, le=1000)] = 200
+    ) -> list[EntreeJournal]:
+        """Les actions lancées sur les machines, la plus récente d'abord."""
+        return store.journal(limite, machine)
+
+    @app.get("/api/machines/{machine_id}/journaux", dependencies=api)
+    async def get_journaux(
+        machine_id: str,
+        unite: Annotated[str | None, Query(max_length=128)] = None,
+        lignes: Annotated[int, Query(ge=1, le=2000)] = 200,
+    ) -> dict[str, str]:
+        """Les dernières lignes de journalctl (d'un service, ou de toute la machine), en lecture seule."""
+        sup, m = _supervisee(machine_id)
+        try:
+            script = script_journaux(unite, lignes)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        with _ssh_502():
+            _, sortie = await sup.executer(m, script, 30)
+        return {"sortie": sortie}
+
+    def _lancer(machine_id: str, action: str, script: Callable[[], str]) -> EntreeJournal:
+        sup, m = _supervisee(machine_id)
+        try:
+            texte = script()
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return sup.tache(m, "admin", action, texte)
+
+    @app.post("/api/machines/{machine_id}/services/{nom}/{action}", status_code=202, dependencies=api)
+    async def action_service(
+        machine_id: str, nom: str, action: Annotated[str, FastPath(pattern="^(restart|start|stop)$")]
+    ) -> EntreeJournal:
+        """Démarre, arrête ou redémarre un service systemd ; l'action est suivie dans le journal."""
+        return _lancer(machine_id, f"{LIBELLES[action]} {nom}", lambda: script_service(action, nom))
+
+    @app.post("/api/machines/{machine_id}/conteneurs/{nom}/{action}", status_code=202, dependencies=api)
+    async def action_conteneur(
+        machine_id: str, nom: str, action: Annotated[str, FastPath(pattern="^(restart|start|stop)$")]
+    ) -> EntreeJournal:
+        return _lancer(machine_id, f"{LIBELLES[action]} le conteneur {nom}", lambda: script_conteneur(action, nom))
+
+    @app.post("/api/machines/{machine_id}/redemarrer", status_code=202, dependencies=api)
+    async def redemarrer(machine_id: str, heure: Annotated[str | None, Query(max_length=5)] = None) -> EntreeJournal:
+        """Redémarre la machine, tout de suite ou à l'heure dite (HH:MM, heure de la machine)."""
+        quand = f" à {heure}" if heure else ""
+        return _lancer(machine_id, f"Redémarrer la machine{quand}", lambda: script_redemarrage(heure))
+
+    @app.post("/api/machines/{machine_id}/mises-a-jour", status_code=202, dependencies=api)
+    async def mettre_a_jour(machine_id: str, data: ActionMiseAJour) -> EntreeJournal:
+        quoi = "de sécurité" if data.securite_seulement else "des paquets"
+        return _lancer(
+            machine_id, f"Installer les mises à jour {quoi}", lambda: script_mises_a_jour(data.securite_seulement)
         )
 
     @app.get("/api/sessions", dependencies=api)
