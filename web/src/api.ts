@@ -8,6 +8,7 @@ import type {
   EtatMachine,
   Mesure,
   AtelierGenre,
+  AtelierItem,
   AgentCommun,
   Catalogue,
   CatalogueElement,
@@ -132,6 +133,8 @@ export const api = {
   services: (id: string) => call<Services>("GET", `/api/machines/${id}/services`),
   // Agents, skills et documentation Claude Code d'un serveur ou d'un nœud (dans son ~/.claude, par SFTP).
   atelier: (id: string) => call<Atelier>("GET", `/api/machines/${id}/atelier`),
+  // La mémoire que Claude Code a écrite sur la machine (~/.claude/projects/*/memory/*.md), en lecture seule.
+  memoire: (id: string) => call<AtelierItem[]>("GET", `/api/machines/${id}/memoire`),
   saveAtelier: (id: string, genre: AtelierGenre, nom: string, contenu: string) =>
     call<void>("PUT", `/api/machines/${id}/atelier/${genre}/${encodeURIComponent(nom)}`, { contenu }),
   deleteAtelier: (id: string, genre: AtelierGenre, nom: string) =>

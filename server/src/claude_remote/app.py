@@ -34,6 +34,7 @@ from .acces import (
     executer,
     lire_atelier,
     lire_cles,
+    lire_memoire,
     lire_services,
     poser_cle,
     poser_cle_par_rebond,
@@ -75,6 +76,7 @@ from .models import (
     ApprovalAnswer,
     Atelier,
     AtelierDemande,
+    AtelierItem,
     AtelierTexte,
     Catalogue,
     CatalogueElement,
@@ -381,6 +383,13 @@ def create_app(
         m, a, via = _atelier(machine_id)
         with _ssh_502():
             return await lire_atelier(m, via, a.cle, a.known_hosts)
+
+    @app.get("/api/machines/{machine_id}/memoire", dependencies=api)
+    async def get_memoire(machine_id: str) -> list[AtelierItem]:
+        """La mémoire de Claude Code sur la machine, en lecture seule."""
+        m, a, via = _atelier(machine_id)
+        with _ssh_502():
+            return await lire_memoire(m, via, a.cle, a.known_hosts)
 
     @app.put("/api/machines/{machine_id}/atelier/documentation", status_code=204, dependencies=api)
     async def put_documentation(machine_id: str, data: AtelierTexte) -> None:

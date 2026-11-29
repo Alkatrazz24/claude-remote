@@ -97,7 +97,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route === "cles" ? "parametres/securite/cles" : route; // l'ancienne adresse des clés SSH
-  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|parametres\/securite(\/(diagnostic|cles))?|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|parametres\/securite(\/(diagnostic|cles))?|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|graphe|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+|\/documentation)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -137,7 +137,7 @@ export function App() {
       <p className="empty">Serveur introuvable.</p>
     );
   } else if (screen.startsWith("machine/")) {
-    const [id = "", , unite = ""] = screen.slice(8).split("/");
+    const [id = "", sous = "", unite = ""] = screen.slice(8).split("/");
     const m = state.machines.find((x) => x.id === id);
     body = m ? (
       <MachineView
@@ -150,6 +150,7 @@ export function App() {
         alertes={state.alertes}
         journal={state.journal}
         unite={decodeURIComponent(unite)}
+        onglet={sous === "documentation" ? "documentation" : "supervision"}
         onCreated={onCreated}
         onAlertes={refreshAlertes}
       />

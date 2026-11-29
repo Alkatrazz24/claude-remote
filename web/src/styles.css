@@ -464,3 +464,9 @@ button.chip:hover { border-color: var(--accent) }
 .sq { display: inline-block; width: 9px; height: 9px; border-radius: 2px; vertical-align: middle }
 .kv dt { color: var(--muted) }
 .kv dd { margin: 0 }
+
+/* Graphe et documentation d'une machine : fichiers de documentation et de mémoire, lisibles tels quels. */
+.bloc h3 { font-size: .86rem; margin: 14px 0 6px; color: var(--muted); font-weight: 600 }
+details.doc { border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 6px }
+details.doc summary { cursor: pointer }
+.doc-texte { margin: 8px 0 2px; max-height: 420px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--f-mono); font-size: .78rem; line-height: 1.5 }
