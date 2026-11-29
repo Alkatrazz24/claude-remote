@@ -222,7 +222,13 @@ def _serve(args: argparse.Namespace) -> int:
     manager.recover()
     if not Path(args.web, "index.html").is_file():
         print(f"Interface absente ({args.web}) : seule l'API est servie. Construis-la avec `npm run build`.")
-    app = create_app(manager, token=token, web_dir=args.web, acces=Acces(ssh=ssh, cle=cle))
+    from .systeme import Supervision, executeur_demo
+
+    # La relève de l'état des machines (lecture seule) ; en démo, des lectures inventées, rien ne sort.
+    supervision = Supervision(store, executeur_demo(), manager.bus.publish) if args.fake else None
+    app = create_app(
+        manager, token=token, web_dir=args.web, acces=Acces(ssh=ssh, cle=cle), supervision=supervision, surveiller=60
+    )
     uvicorn.run(app, host=args.host, port=args.port)
     return 0
 

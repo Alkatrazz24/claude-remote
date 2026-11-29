@@ -18,11 +18,13 @@ from .models import (
     ApprovalDecision,
     CatalogueElement,
     CleSsh,
+    EntreeJournal,
     Event,
     EventType,
     Machine,
     MachineKind,
     MachineRole,
+    Mesure,
     Reglages,
     Session,
     SessionKind,
@@ -115,6 +117,32 @@ CREATE TABLE IF NOT EXISTS approvals (
     decided_by TEXT,
     decided_at TEXT,
     created_at TEXT NOT NULL
+);
+-- Supervision : historique des machines (une ligne par relevé), journal des actions, alertes en sourdine.
+CREATE TABLE IF NOT EXISTS mesures (
+    machine_id TEXT NOT NULL,
+    ts TEXT NOT NULL,
+    cpu REAL NOT NULL,
+    ram REAL NOT NULL,
+    disque REAL NOT NULL,
+    rx INTEGER NOT NULL,
+    tx INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS mesures_machine_ts ON mesures (machine_id, ts);
+CREATE TABLE IF NOT EXISTS journal (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ts TEXT NOT NULL,
+    qui TEXT NOT NULL,
+    machine_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    statut TEXT NOT NULL,
+    sortie TEXT NOT NULL DEFAULT '',
+    session_id TEXT,
+    fin TEXT
+);
+CREATE TABLE IF NOT EXISTS sourdines (
+    id TEXT PRIMARY KEY,
+    jusqu_a TEXT NOT NULL
 );
 """
 
@@ -441,6 +469,71 @@ class Store:
     def set_approval_session(self, approval_id: int, session_id: str) -> None:
         with self._lock, self._db:
             self._db.execute("UPDATE approvals SET created_session_id = ? WHERE id = ?", (session_id, approval_id))
+
+    # --- supervision ------------------------------------------------------------------
+    def ajouter_mesure(self, machine_id: str, m: Mesure) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO mesures (machine_id, ts, cpu, ram, disque, rx, tx) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (machine_id, m.ts, m.cpu, m.ram, m.disque, m.rx_octets, m.tx_octets),
+            )
+
+    def mesures(self, machine_id: str, depuis: str) -> list[Mesure]:
+        rows = self._db.execute(
+            "SELECT * FROM mesures WHERE machine_id = ? AND ts >= ? ORDER BY ts", (machine_id, depuis)
+        ).fetchall()
+        return [
+            Mesure(ts=r["ts"], cpu=r["cpu"], ram=r["ram"], disque=r["disque"], rx_octets=r["rx"], tx_octets=r["tx"])
+            for r in rows
+        ]
+
+    def purger_mesures(self, avant: str) -> None:
+        with self._lock, self._db:
+            self._db.execute("DELETE FROM mesures WHERE ts < ?", (avant,))
+
+    def ajouter_journal(self, qui: str, machine_id: str, action: str, session_id: str | None = None) -> EntreeJournal:
+        with self._lock, self._db:
+            cur = self._db.execute(
+                "INSERT INTO journal (ts, qui, machine_id, action, statut, session_id)"
+                " VALUES (?, ?, ?, ?, 'en_cours', ?)",
+                (now(), qui, machine_id, action, session_id),
+            )
+        entree = self.entree_journal(int(cur.lastrowid or 0))
+        assert entree is not None
+        return entree
+
+    def finir_journal(self, entree_id: int, statut: str, sortie: str) -> None:
+        with self._lock, self._db:
+            self._db.execute(
+                "UPDATE journal SET statut = ?, sortie = ?, fin = ? WHERE id = ?", (statut, sortie, now(), entree_id)
+            )
+
+    def entree_journal(self, entree_id: int) -> EntreeJournal | None:
+        row = self._db.execute("SELECT * FROM journal WHERE id = ?", (entree_id,)).fetchone()
+        return EntreeJournal(**dict(row)) if row else None
+
+    def journal(self, limite: int = 200, machine_id: str | None = None) -> list[EntreeJournal]:
+        """Les dernières actions, la plus récente d'abord."""
+        filtre, args = (" WHERE machine_id = ?", (machine_id,)) if machine_id else ("", ())
+        rows = self._db.execute(f"SELECT * FROM journal{filtre} ORDER BY id DESC LIMIT ?", (*args, limite)).fetchall()
+        return [EntreeJournal(**dict(r)) for r in rows]
+
+    def sourdines(self, maintenant: str) -> dict[str, str]:
+        """Les alertes en sourdine à cet instant, avec leur fin."""
+        rows = self._db.execute("SELECT id, jusqu_a FROM sourdines WHERE jusqu_a > ?", (maintenant,)).fetchall()
+        return {r["id"]: r["jusqu_a"] for r in rows}
+
+    def mettre_sourdine(self, alerte_id: str, jusqu_a: str | None) -> None:
+        """Met une alerte en sourdine jusqu'à `jusqu_a`, ou la réveille si None."""
+        with self._lock, self._db:
+            if jusqu_a is None:
+                self._db.execute("DELETE FROM sourdines WHERE id = ?", (alerte_id,))
+            else:
+                self._db.execute(
+                    "INSERT INTO sourdines (id, jusqu_a) VALUES (?, ?)"
+                    " ON CONFLICT(id) DO UPDATE SET jusqu_a = excluded.jusqu_a",
+                    (alerte_id, jusqu_a),
+                )
 
 
 def _approval(r: sqlite3.Row) -> Approval:
