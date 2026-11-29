@@ -24,6 +24,7 @@ from .models import (
     Machine,
     MachineKind,
     MachineRole,
+    MembreEquipe,
     Mesure,
     Reglages,
     Session,
@@ -139,6 +140,13 @@ CREATE TABLE IF NOT EXISTS journal (
     sortie TEXT NOT NULL DEFAULT '',
     session_id TEXT,
     fin TEXT
+);
+-- Équipe Claude : par serveur et par domaine, la session dédiée, ses skills, son contexte et sa mémoire.
+CREATE TABLE IF NOT EXISTS equipe (
+    serveur_id TEXT NOT NULL,
+    domaine TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (serveur_id, domaine)
 );
 CREATE TABLE IF NOT EXISTS sourdines (
     id TEXT PRIMARY KEY,
@@ -362,7 +370,7 @@ class Store:
             self._db.execute(f"DELETE FROM sessions WHERE id IN ({marks})", ids)
 
     def update_session(self, session_id: str, **fields: Any) -> Session:
-        allowed = {"status", "sdk_session_id", "title"}
+        allowed = {"status", "sdk_session_id", "title", "parent_id"}
         unknown = set(fields) - allowed
         if unknown:
             raise ValueError(f"champs non modifiables : {sorted(unknown)}")
@@ -469,6 +477,19 @@ class Store:
     def set_approval_session(self, approval_id: int, session_id: str) -> None:
         with self._lock, self._db:
             self._db.execute("UPDATE approvals SET created_session_id = ? WHERE id = ?", (session_id, approval_id))
+
+    # --- équipe Claude ----------------------------------------------------------------
+    def membres(self) -> list[MembreEquipe]:
+        return [MembreEquipe.model_validate_json(r["data"]) for r in self._db.execute("SELECT data FROM equipe")]
+
+    def put_membre(self, m: MembreEquipe) -> MembreEquipe:
+        with self._lock, self._db:
+            self._db.execute(
+                "INSERT INTO equipe (serveur_id, domaine, data) VALUES (?, ?, ?)"
+                " ON CONFLICT(serveur_id, domaine) DO UPDATE SET data = excluded.data",
+                (m.serveur_id, m.domaine, m.model_dump_json()),
+            )
+        return m
 
     # --- supervision ------------------------------------------------------------------
     def ajouter_mesure(self, machine_id: str, m: Mesure) -> None:

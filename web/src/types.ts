@@ -15,7 +15,8 @@ export type EventType =
   | "launch_request"
   | "launch_decision"
   | "permission_request"
-  | "permission_decision";
+  | "permission_decision"
+  | "cloture";
 export type PermissionMode = "default" | "plan" | "acceptEdits";
 
 export interface Machine {
@@ -359,4 +360,17 @@ export interface CleMachine {
   type: string;
   commentaire: string;
   nom: string | null;
+}
+
+// Équipe Claude d'un serveur : une session dédiée par domaine, avec ses skills, son contexte et sa mémoire.
+export type Domaine = "reseau" | "logiciels" | "monitoring" | "stockage";
+
+export interface MembreEquipe {
+  serveur_id: string;
+  domaine: Domaine;
+  titre: string;
+  session_id: string | null;
+  skills: string[];
+  contexte: string;
+  memoire: string;
 }

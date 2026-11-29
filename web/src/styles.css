@@ -430,3 +430,17 @@ ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .histo .curseur { stroke: var(--muted); stroke-width: 1; vector-effect: non-scaling-stroke }
 .histo .legend { margin-top: 6px }
 .cols2 .mtable td { white-space: normal; overflow-wrap: anywhere }
+.equipe { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px }
+.membre { border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--panel) }
+.membre p { margin: 0 }
+.demander { display: flex; gap: 8px; align-items: center; border: 1px solid var(--accent); background: var(--accent-soft); border-radius: 8px; padding: 6px 10px }
+.demander .who { font-weight: 600; font-size: .84rem; white-space: nowrap }
+.demander input { flex: 1; min-width: 0; border: 1px solid var(--line); border-radius: 6px; padding: 5px 8px; font: inherit; background: var(--panel); color: var(--fg) }
+.drawer input, .drawer select, .drawer textarea { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; font: inherit; background: var(--panel); color: var(--fg) }
+.choix { border: 1px solid var(--line); border-radius: 8px; display: flex; flex-direction: column; gap: 4px }
+.cloture .who { color: var(--muted) }
+.review .checks li { display: flex; gap: 8px; align-items: center; flex-wrap: wrap }
+.review .checks .t { flex: 1; min-width: 200px }
+.review li.muted { opacity: .6 }
+.equipe-mini { gap: 6px }
+.equipe-mini .chip { text-decoration: none; color: var(--fg) }

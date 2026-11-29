@@ -219,6 +219,14 @@ def demo_runner(delay: float = 0.4) -> FakeRunner:
     )
     # Ordre des règles : la première qui correspond gagne.
     runner.when(
+        "relecture ponytail",
+        say(
+            "Ce que ça fait : la session a vérifié le RAID et lu le dossier de travail.\n"
+            "- [important] le contrôle du RAID ne regarde que md0 : un second ensemble en panne passerait inaperçu\n"
+            "- [détail] la commande lit /proc/mdstat deux fois"
+        ),
+    )
+    runner.when(
         "résultat de la sous-session",
         say("Bien reçu. La sous-session a terminé, voici son résultat ci-dessus."),
     )

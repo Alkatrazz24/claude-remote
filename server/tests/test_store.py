@@ -41,7 +41,9 @@ def test_update_only_mutable_fields(store: Store) -> None:
     s = store.update_session("a", status=SessionStatus.RUNNING, sdk_session_id="sdk-1")
     assert (s.status, s.sdk_session_id) == (SessionStatus.RUNNING, "sdk-1")
     with pytest.raises(ValueError):
-        store.update_session("a", parent_id="b")
+        store.update_session("a", machine_id="b")
+    store.add_session(_session("b"))
+    assert store.update_session("a", parent_id="b").parent_id == "b"  # rattachée à une autre à la clôture
 
 
 def test_session_needs_known_machine(store: Store) -> None:

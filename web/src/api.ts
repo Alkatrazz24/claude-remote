@@ -2,7 +2,9 @@ import type {
   Alerte,
   Approval,
   Atelier,
+  Domaine,
   EntreeJournal,
+  MembreEquipe,
   EtatMachine,
   Mesure,
   AtelierGenre,
@@ -181,6 +183,15 @@ export const api = {
     call<EntreeJournal>("POST", `/api/machines/${id}/redemarrer${heure ? `?heure=${heure}` : ""}`),
   misesAJour: (id: string, securiteSeulement: boolean) =>
     call<EntreeJournal>("POST", `/api/machines/${id}/mises-a-jour`, { securite_seulement: securiteSeulement }),
+  // Équipe Claude : sessions dédiées par domaine ; clôture et review ponytail d'une session.
+  equipe: () => call<MembreEquipe[]>("GET", "/api/equipe"),
+  saveMembre: (serveur: string, domaine: Domaine, data: Partial<Pick<MembreEquipe, "skills" | "contexte" | "memoire">>) =>
+    call<MembreEquipe>("PUT", `/api/equipe/${serveur}/${domaine}`, data),
+  ouvrirMembre: (serveur: string, domaine: Domaine, message?: string) =>
+    call<Session>("POST", `/api/equipe/${serveur}/${domaine}/ouvrir`, message ? { message } : {}),
+  clore: (id: string, data: { compte_rendu: string; enfants: "clore" | "rattacher"; memoire?: Domaine | null }) =>
+    call<Session>("POST", `/api/sessions/${id}/clore`, data),
+  review: (id: string) => call<Session>("POST", `/api/sessions/${id}/review`),
   fork: (id: string, prompt?: string) => call<Session>("POST", `/api/sessions/${id}/fork`, prompt ? { prompt } : {}),
 };
 

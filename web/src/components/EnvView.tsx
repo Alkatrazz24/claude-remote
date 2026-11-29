@@ -4,6 +4,7 @@ import { machineType } from "../labels";
 import { ACTIVE, type Alerte, type Atelier, type AtelierGenre, type EtatMachine, type Machine, type Services, type Session } from "../types";
 import { BoutonsService } from "./Actions";
 import { LogicielsTab, ReseauTab, TableauTab } from "./ClusterTabs";
+import { DemanderAuMembre, EquipeClaude, useEquipe } from "./Equipe";
 import { useToast } from "./bits";
 
 export type EnvTab = "tableau" | "reseau" | "logiciels" | "services" | "machines" | "atelier";
@@ -30,6 +31,10 @@ interface Props {
 export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {}, alertes = [] }: Props) {
   const membres = [serveur, ...machines.filter((m) => m.parent_id === serveur.id)];
   const base = `#/env/${serveur.id}`;
+  const [equipe, relireEquipe] = useEquipe();
+  const demander = (domaine: "reseau" | "logiciels" | "monitoring", titre: string) => (
+    <DemanderAuMembre serveurId={serveur.id} domaine={domaine} titre={titre} onCreated={onCreated} />
+  );
   return (
     <div className="pad">
       <div className="head">
@@ -56,9 +61,17 @@ export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {
           </a>
         ))}
       </nav>
-      {tab === "tableau" && <TableauTab membres={membres} etats={etats} alertes={alertes} />}
+      {tab === "tableau" && (
+        <>
+          <EquipeClaude serveurId={serveur.id} membres={equipe} sessions={sessions} onCreated={onCreated} onChanged={relireEquipe} />
+          <TableauTab membres={membres} etats={etats} alertes={alertes} />
+        </>
+      )}
+      {tab === "reseau" && demander("reseau", "Réseau")}
       {tab === "reseau" && <ReseauTab membres={membres} etats={etats} alertes={alertes} />}
+      {tab === "logiciels" && demander("logiciels", "Logiciels")}
       {tab === "logiciels" && <LogicielsTab membres={membres} etats={etats} alertes={alertes} />}
+      {tab === "services" && demander("monitoring", "Monitoring")}
       {tab === "services" && <ServicesTab membres={membres} />}
       {tab === "machines" && <MachinesTab membres={membres} sessions={sessions} />}
       {tab === "atelier" && <AtelierTab membres={membres} onCreated={onCreated} />}

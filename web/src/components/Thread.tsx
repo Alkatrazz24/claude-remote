@@ -29,7 +29,8 @@ export type Item =
     }
   | { kind: "assistant"; seq: number; text: string }
   | { kind: "tool"; seq: number; name: string; input: string; output?: string; isError?: boolean; denied?: string }
-  | { kind: "error"; seq: number; text: string };
+  | { kind: "error"; seq: number; text: string }
+  | { kind: "cloture"; seq: number; text: string };
 
 const str = (v: unknown) => (typeof v === "string" ? v : "");
 
@@ -152,6 +153,9 @@ export function toItems(events: SessionEvent[]): Item[] {
       }
       case "error":
         items.push({ kind: "error", seq: e.seq, text: str(p.message) || "erreur" });
+        break;
+      case "cloture":
+        items.push({ kind: "cloture", seq: e.seq, text: str(p.compte_rendu) });
         break;
       default:
         break;
@@ -317,6 +321,13 @@ export function Thread({ events, machineName, color, running, sessions = [], onD
                   </div>
                 )}
                 <p className="text">{it.notice === "brief" ? it.text.replace(/^Consigne de l'orchestrateur[^\n]*\n/, "") : it.text}</p>
+              </div>
+            );
+          case "cloture":
+            return (
+              <div key={it.seq} className="result cloture" {...a} style={style}>
+                <div className="who">Session close</div>
+                <p className="text">{it.text || "Sans compte rendu."}</p>
               </div>
             );
           case "returned":

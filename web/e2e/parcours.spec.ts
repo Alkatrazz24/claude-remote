@@ -198,3 +198,34 @@ test("un cluster : carte de chaleur, réseau, logiciels, et la fiche d'un nœud 
   await expect(page.getByRole("heading", { name: "gpu-2" })).toBeVisible();
   await expect(page.getByRole("navigation", { name: "Fil d'Ariane" })).toContainText("cluster-a");
 });
+
+test("review ponytail d'une session, une remarque à corriger, puis clôture avec compte rendu", async ({ page }) => {
+  await page.goto("/#/arbre");
+  await page.locator(".glabels").getByRole("button", { name: /^Vérifie le RAID du serveur/ }).first().click();
+  await page.locator(".detail").getByRole("link", { name: "Ouvrir" }).click();
+  await expect(page.getByRole("heading", { name: "Vérifie le RAID du serveur" })).toBeVisible();
+  await page.getByRole("button", { name: "◆ Review ponytail" }).click();
+  await expect(page.getByRole("heading", { name: "Review ponytail · Vérifie le RAID du serveur" })).toBeVisible();
+  const remarques = page.locator(".review");
+  await expect(remarques).toContainText("ne regarde que md0");
+  await remarques.getByRole("button", { name: "Ignorer" }).last().click();
+  await expect(remarques).toContainText("ignorée");
+
+  await page.getByRole("button", { name: "Clore…" }).click();
+  await page.getByLabel(/Compte rendu/).fill("Review lue, rien à corriger.");
+  await page.getByRole("dialog", { name: "Clore la session" }).getByRole("button", { name: "Clore" }).click();
+  await expect(page.locator(".cloture")).toContainText("Review lue, rien à corriger.");
+  await expect(page.locator(".head .pill")).toHaveText("terminée");
+});
+
+test("l'équipe Claude d'un cluster : ouvrir le Claude Réseau et lui poser une question", async ({ page }) => {
+  await page.goto("/#/env/cluster-a");
+  await expect(page.getByRole("heading", { name: "Équipe Claude" })).toBeVisible();
+  await page.getByRole("link", { name: "Réseau" }).click();
+  await page.getByLabel("Demander au Claude Réseau").fill("Quels ports sont ouverts ?");
+  await page.getByRole("button", { name: "Demander" }).click();
+  await expect(page.getByRole("heading", { name: "Réseau · cluster-a" })).toBeVisible();
+  await expect(page.getByText("Reçu : Quels ports sont ouverts ?")).toBeVisible();
+  await page.goto("/#/env/cluster-a");
+  await expect(page.locator(".membre").filter({ hasText: "Claude Réseau" }).getByRole("button", { name: "Reprendre" })).toBeVisible();
+});

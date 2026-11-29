@@ -142,6 +142,17 @@ redémarrage requis, services en échec et versions des logiciels courants. Le p
   ou à une heure), installer les mises à jour (toutes ou de sécurité seulement). Les noms sont vérifiés avant
   d'être passés à la machine.
 
+Chaque serveur a son **équipe Claude** : une session dédiée par domaine (réseau, logiciels, monitoring,
+stockage), qui garde d'une fois sur l'autre ses skills, le contexte que tu lui donnes et sa mémoire.
+`GET /api/equipe` les liste, `PUT /api/equipe/<serveur>/<domaine>` règle skills, contexte et mémoire, et
+`POST /api/equipe/<serveur>/<domaine>/ouvrir` ouvre la session dédiée (ou reprend celle qui l'est) avec, dans
+ses consignes, le dernier relevé des machines du cluster.
+
+`POST /api/sessions/<id>/clore` clôt une session avec un compte rendu : ses sous-sessions encore ouvertes sont
+closes aussi ou rattachées à sa parente, ses propositions en attente refusées, et le compte rendu peut entrer
+dans la mémoire d'un Claude dédié. `POST /api/sessions/<id>/review` lance une review ponytail : un fork qui
+relit tout ce que la session a fait, sans rien modifier, et rend une remarque par ligne.
+
 Chaque relais garde son garde-fou ; ses demandes d'accord s'affichent sur ton poste. Toutes les sessions,
 de toutes les machines, sont dans le même arbre.
 
