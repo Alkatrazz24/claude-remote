@@ -1,4 +1,4 @@
-"""L'équipe Claude d'un serveur : une session dédiée par domaine (réseau, logiciels, monitoring, stockage).
+"""L'équipe Claude d'un serveur : une session dédiée par domaine (réseau, logiciels, monitoring, stockage, graphe).
 
 Chaque membre garde, d'une session à l'autre, ses skills, le contexte que la personne lui donne et sa mémoire
 (les comptes rendus des sessions closes). Ils entrent dans les consignes de chaque nouvelle session dédiée."""
@@ -43,6 +43,16 @@ DOMAINES: dict[str, Domaine] = {
         "Tu t'occupes du stockage du cluster : disques, systèmes de fichiers, RAID, partages, sauvegardes.",
         ("storage", "backup"),
         "Fais le point sur le stockage du cluster : disques qui se remplissent, RAID, partages, sauvegardes.",
+    ),
+    "graphe": Domaine(
+        "Graphe",
+        "Tu tiens le graphe de connaissances du cluster avec graphify : machines, services, configs, documentation, "
+        "skills et leurs liens. Tu réponds aux questions de dépendances (ce qui casse si un élément tombe, chemin "
+        "entre deux éléments, ce qui n'est pas documenté) avec `graphify query`, `graphify path` "
+        "et `graphify explain`. Après un changement, `graphify update .` (analyse locale, aucun appel d'API).",
+        ("graphify",),
+        "Mets à jour le graphe graphify du cluster (`graphify update .` dans sa documentation), puis dis-moi ses "
+        "points fragiles : les éléments dont beaucoup dépendent, et les services sans config ni doc.",
     ),
 }
 

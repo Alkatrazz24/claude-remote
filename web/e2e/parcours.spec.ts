@@ -229,3 +229,15 @@ test("l'équipe Claude d'un cluster : ouvrir le Claude Réseau et lui poser une 
   await page.goto("/#/env/cluster-a");
   await expect(page.locator(".membre").filter({ hasText: "Claude Réseau" }).getByRole("button", { name: "Reprendre" })).toBeVisible();
 });
+
+test("le graphe d'un cluster : ce qui casse si le serveur tombe, puis demander au Claude Graphe", async ({ page }) => {
+  await page.goto("/#/env/cluster-a/graphe");
+  await expect(page.getByRole("img", { name: "Graphe du cluster cluster-a" })).toBeVisible();
+  await page.getByRole("button", { name: "Qu'est-ce qui casse si cluster-a tombe ?" }).click();
+  await expect(page.getByRole("status")).toContainText("Si cluster-a tombe");
+  await page.getByRole("button", { name: "gpu-1 (machine)" }).click();
+  await expect(page.getByRole("button", { name: "Ce qui en dépend" })).toBeVisible();
+  await page.getByRole("button", { name: "✳ Demander au Claude Graphe" }).click();
+  await expect(page.getByRole("heading", { name: "Graphe · cluster-a" })).toBeVisible();
+  await expect(page.getByText(/Explique le rôle de gpu-1/).first()).toBeVisible();
+});

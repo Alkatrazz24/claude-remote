@@ -444,3 +444,22 @@ ul.cles > li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 1
 .review li.muted { opacity: .6 }
 .equipe-mini { gap: 6px }
 .equipe-mini .chip { text-decoration: none; color: var(--fg) }
+
+/* Onglet Graphe du cluster */
+.graphe-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(240px, 1fr); gap: 16px; align-items: start }
+.graphe-cote { display: flex; flex-direction: column; gap: 16px }
+@media (max-width: 900px) { .graphe-grid { grid-template-columns: minmax(0, 1fr) } }
+.row.wrap { flex-wrap: wrap }
+.filtres { display: flex; gap: 4px }
+.filtres button { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 2px 8px; font-size: .8rem; color: var(--muted) }
+.filtres button[aria-pressed="true"] { background: var(--accent-soft); color: var(--fg) }
+button.chip { cursor: pointer; color: var(--fg) }
+button.chip:hover { border-color: var(--accent) }
+.brief { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--run); border-radius: 6px; background: var(--panel-2); font-size: .86rem }
+.cgraphe { border: 1px solid var(--line); border-radius: 10px; overflow-x: auto; background: var(--panel) }
+.cgraphe svg { min-width: 640px; display: block }
+.cgraphe .gn { cursor: pointer; outline: none }
+.cgraphe .gn:focus-visible circle { stroke: var(--accent); stroke-width: 3 }
+.sq { display: inline-block; width: 9px; height: 9px; border-radius: 2px; vertical-align: middle }
+.kv dt { color: var(--muted) }
+.kv dd { margin: 0 }

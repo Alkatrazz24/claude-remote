@@ -363,7 +363,7 @@ export interface CleMachine {
 }
 
 // Équipe Claude d'un serveur : une session dédiée par domaine, avec ses skills, son contexte et sa mémoire.
-export type Domaine = "reseau" | "logiciels" | "monitoring" | "stockage";
+export type Domaine = "reseau" | "logiciels" | "monitoring" | "stockage" | "graphe";
 
 export interface MembreEquipe {
   serveur_id: string;

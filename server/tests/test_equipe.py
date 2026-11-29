@@ -64,7 +64,7 @@ async def test_equipe(equipe: tuple[httpx.AsyncClient, SessionManager]) -> None:
     c, manager = equipe
     membres = (await c.get("/api/equipe")).json()
     assert [(m["serveur_id"], m["domaine"]) for m in membres] == [
-        ("cluster-a", d) for d in ("reseau", "logiciels", "monitoring", "stockage")
+        ("cluster-a", d) for d in ("reseau", "logiciels", "monitoring", "stockage", "graphe")
     ]
     r = await c.put("/api/equipe/cluster-a/reseau", json={"contexte": "VLAN 20 = stockage", "skills": ["dns"]})
     assert r.status_code == 200 and r.json()["skills"] == ["dns"]

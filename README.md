@@ -143,10 +143,15 @@ redémarrage requis, services en échec et versions des logiciels courants. Le p
   d'être passés à la machine.
 
 Chaque serveur a son **équipe Claude** : une session dédiée par domaine (réseau, logiciels, monitoring,
-stockage), qui garde d'une fois sur l'autre ses skills, le contexte que tu lui donnes et sa mémoire.
+stockage, graphe), qui garde d'une fois sur l'autre ses skills, le contexte que tu lui donnes et sa mémoire.
 `GET /api/equipe` les liste, `PUT /api/equipe/<serveur>/<domaine>` règle skills, contexte et mémoire, et
 `POST /api/equipe/<serveur>/<domaine>/ouvrir` ouvre la session dédiée (ou reprend celle qui l'est) avec, dans
 ses consignes, le dernier relevé des machines du cluster.
+
+L'onglet **Graphe** d'un cluster dessine, depuis le dernier relevé, ses machines, les services en écoute ou en
+échec, les logiciels et les skills de l'équipe. Il surligne ce qui casse si un élément tombe, le chemin entre
+deux éléments et ce qui est en panne. Le Claude Graphe tient sur le serveur le graphe graphify du cluster
+(configs et documentation comprises) et répond aux questions de dépendances.
 
 `POST /api/sessions/<id>/clore` clôt une session avec un compte rendu : ses sous-sessions encore ouvertes sont
 closes aussi ou rattachées à sa parente, ses propositions en attente refusées, et le compte rendu peut entrer
