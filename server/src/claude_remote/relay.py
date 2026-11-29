@@ -26,6 +26,7 @@ import contextlib
 import itertools
 import json
 import sys
+from collections import deque
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any
 
@@ -116,7 +117,9 @@ class RelayRunner:
                     msg = json.loads(line)
                 except ValueError:
                     continue  # une ligne parasite (bannière SSH…) n'arrête pas le canal
-                if isinstance(msg, dict):
+                if isinstance(msg, dict) and msg.get("t") == "fin":
+                    reason = str(msg.get("message") or reason)  # posé par ssh_connect : pourquoi ssh s'est arrêté
+                elif isinstance(msg, dict):
                     await self._dispatch(msg)
         except (OSError, ValueError) as exc:
             reason = f"canal coupé ({exc})"
@@ -204,20 +207,48 @@ def ssh_destination(target: str) -> str:
     return f"ssh://{target}" if a_un_port else target
 
 
+_POMPES: set[asyncio.Task[None]] = set()  # garde les tâches de lecture en vie jusqu'à la fin de ssh
+
+
 def ssh_connect(
     target: str, command: str = "claude-remote relay", via: str | None = None, ssh: Sequence[str] = ("ssh",)
 ) -> Connect:
-    """Ouvre le canal vers le relais avec `ssh_command`."""
+    """Ouvre le canal vers le relais avec `ssh_command`. Quand ssh s'arrête, une dernière ligne
+    `{"t": "fin", "message": …}` dit pourquoi (code de sortie, fin de son erreur standard)."""
 
     async def connect() -> tuple[Reader, Writer, Callable[[], None]]:
         proc = await asyncio.create_subprocess_exec(
             *ssh_command(target, command, via, ssh),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
             limit=MAX_LINE,
         )
-        assert proc.stdin is not None and proc.stdout is not None
-        stdin = proc.stdin
+        assert proc.stdin is not None and proc.stdout is not None and proc.stderr is not None
+        stdin, stdout, stderr = proc.stdin, proc.stdout, proc.stderr
+        reader = asyncio.StreamReader(limit=MAX_LINE)
+        erreurs: deque[str] = deque(maxlen=20)
+
+        async def lire_erreurs() -> None:
+            while ligne := await stderr.readline():
+                if texte := ligne.decode(errors="replace").strip():
+                    erreurs.append(texte)
+
+        async def relayer() -> None:
+            erreurs_lues = asyncio.create_task(lire_erreurs())
+            try:
+                while bloc := await stdout.read(65536):
+                    reader.feed_data(bloc)
+            except OSError:
+                pass
+            await erreurs_lues
+            code = await proc.wait()
+            reader.feed_data(_line({"t": "fin", "message": raison_fin(code, list(erreurs), command)}))
+            reader.feed_eof()
+
+        pompe = asyncio.create_task(relayer())
+        _POMPES.add(pompe)
+        pompe.add_done_callback(_POMPES.discard)
 
         async def write(data: bytes) -> None:
             stdin.write(data)
@@ -227,9 +258,28 @@ def ssh_connect(
             if proc.returncode is None:
                 proc.terminate()
 
-        return proc.stdout, write, close
+        return reader, write, close
 
     return connect
+
+
+def raison_fin(code: int, erreurs: list[str], command: str = "claude-remote relay") -> str:
+    """Pourquoi le canal SSH s'est fermé, en clair : la cause la plus probable d'abord, puis la fin de
+    l'erreur standard de ssh pour qui veut le détail."""
+    texte = " ".join(erreurs[-3:])[-400:]
+    bas = texte.lower()
+    programme = command.split()[0] if command.split() else command
+    if code == 127 or "command not found" in bas or ("not found" in bas and programme in bas):
+        cause = f"{programme} n'est pas installé sur la machine : « Installer » sur l'écran Machines"
+    elif "permission denied" in bas:
+        cause = "clé SSH refusée : « Poser la clé » sur l'écran Machines"
+    elif "host key verification failed" in bas or "remote host identification has changed" in bas:
+        cause = "clé d'hôte inconnue ou différente de celle connue : vérifie la machine avant de continuer"
+    elif code == 255:
+        cause = "connexion SSH impossible"
+    else:
+        cause = f"le relais a fermé le canal (code {code})"
+    return f"{cause} (ssh : {texte})" if texte else cause
 
 
 # --- côté relais ------------------------------------------------------------------------

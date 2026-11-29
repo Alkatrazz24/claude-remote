@@ -237,3 +237,31 @@ def test_ssh_destination_with_port() -> None:
     assert ssh_destination("root@10.0.0.2") == "root@10.0.0.2"
     assert ssh_destination("root@10.0.0.2:2222") == "ssh://root@10.0.0.2:2222"
     assert ssh_destination("root@[fd00::1]:2222") == "ssh://root@[fd00::1]:2222"
+
+
+def test_raison_fin_dit_quoi_faire() -> None:
+    from claude_remote.relay import raison_fin
+
+    assert raison_fin(127, ["bash: line 1: claude-remote: command not found"]).startswith(
+        "claude-remote n'est pas installé sur la machine"
+    )
+    assert "Poser la clé" in raison_fin(255, ["root@s: Permission denied (publickey,password)."])
+    assert "clé d'hôte" in raison_fin(255, ["Host key verification failed."])
+    assert raison_fin(255, ["ssh: connect to host x port 22: Connection refused"]) == (
+        "connexion SSH impossible (ssh : ssh: connect to host x port 22: Connection refused)"
+    )
+    assert raison_fin(0, []) == "le relais a fermé le canal (code 0)"
+
+
+async def test_le_tour_dit_pourquoi_ssh_s_est_arrete(store: Store) -> None:
+    """Un relais où claude-remote manque : le message de la session le dit, au lieu de « canal fermé »."""
+    from claude_remote.relay import ssh_connect
+
+    faux_ssh = ["sh", "-c", 'echo "bash: claude-remote: command not found" >&2; exit 127', "ssh"]
+    relay = RelayRunner(ssh_connect("root@worker-1", ssh=faux_ssh), "worker-1")
+    manager = SessionManager(store, lambda _m: relay)
+    s = await manager.create(on_worker("état du raid ?"))
+    await manager.drain()
+    await relay.close()
+    textes = " ".join(str(e.payload) for e in store.list_events(s.id))
+    assert "claude-remote n'est pas installé sur la machine" in textes, textes
