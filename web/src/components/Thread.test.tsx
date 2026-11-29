@@ -127,6 +127,21 @@ test("une demande d'accord d'outil : Autoriser envoie la réponse, puis la carte
   expect(screen.getByText(/Refusé par toi/)).toBeInTheDocument();
 });
 
+test("une demande que plus rien n'attend se referme et le dit", () => {
+  const request = ev(1, "permission_request", { approval_id: 4, tool: "Write", input: { file_path: "/root/a" }, reason: "écriture" });
+  render(
+    <Thread
+      events={[request, ev(2, "permission_decision", { approval_id: 4, decision: "denied", expired: true })]}
+      machineName="main"
+      color="red"
+      running={false}
+      onDecide={vi.fn()}
+    />,
+  );
+  expect(screen.queryByRole("button", { name: "Autoriser" })).not.toBeInTheDocument();
+  expect(screen.getByText(/N'attend plus : le tour de Claude s'est arrêté/)).toBeInTheDocument();
+});
+
 test("une erreur de réponse s'affiche et rend les boutons", async () => {
   const onDecide = vi.fn().mockRejectedValue(new Error("cette demande n'attend plus"));
   const request = ev(1, "permission_request", { approval_id: 2, tool: "Write", input: { file_path: "/root/a" }, reason: "écriture" });
