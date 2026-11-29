@@ -18,6 +18,7 @@ from .models import (
     ForkCreate,
     Machine,
     MachineCreate,
+    MachineKind,
     MachineRole,
     SessionCreate,
     SessionKind,
@@ -213,6 +214,12 @@ def _serve(args: argparse.Namespace) -> int:
             return 2
     if args.fake and store.get_machine("worker-1") is None:  # démo : un relais pour voir deux machines
         store.add_machine(Machine(id="worker-1", name="worker-1", role=MachineRole.RELAY, ssh_target="root@worker-1"))
+    if args.fake and store.get_machine("cluster-a") is None:  # démo : un cluster (serveur et deux nœuds) à superviser
+        noeud = (MachineKind.NOEUD, "cluster-a")
+        for n, (kind, parent) in {"cluster-a": (MachineKind.SERVEUR, None), "gpu-1": noeud, "gpu-2": noeud}.items():
+            store.add_machine(
+                Machine(id=n, name=n, role=MachineRole.RELAY, kind=kind, parent_id=parent, ssh_target=f"root@{n}")
+            )
     from .client import commande_ssh
 
     # La clé SSH de l'app vit à côté de la base ; « Poser la clé » la dépose sur chaque machine.

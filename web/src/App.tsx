@@ -8,6 +8,7 @@ import { CatalogueView, type CatalogueTab } from "./components/CatalogueView";
 import { EnvView, type EnvTab } from "./components/EnvView";
 import { AValider, Palette, Taches, TopBar, useAccords } from "./components/Console";
 import { AlertesView, Ensemble, JournalView } from "./components/Ensemble";
+import { MachineView } from "./components/MachineView";
 import { MachinesView } from "./components/MachinesView";
 import { NewSession, openPrincipal } from "./components/NewSession";
 import { SessionView } from "./components/SessionView";
@@ -96,7 +97,7 @@ export function App() {
 
   // Écran par défaut : la session principale ouverte, sinon le formulaire de démarrage.
   let screen = route;
-  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(services|machines|atelier))?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
+  if (!/^(ensemble|alertes|journal|nouvelle|arbre|claude-remote|cles|machines|catalogue(\/(banque|installe|agents))?|env\/[\w-]+(\/(tableau|reseau|logiciels|services|machines|atelier))?|machine\/[\w-]+(\/journaux\/[^/]+)?|session\/[\w-]+|terminal\/[\w-]+(\/(installer(-conteneur)?|connexion|installer-claude))?)$/.test(screen)) {
     const p = openPrincipal(sessions);
     screen = p ? `session/${p.id}` : "nouvelle";
   }
@@ -120,12 +121,40 @@ export function App() {
     );
   else if (sessionId) body = <p className="empty">Session introuvable.</p>;
   else if (screen.startsWith("env/")) {
-    const [id = "", tab = "services"] = screen.slice(4).split("/");
+    const [id = "", tab = "tableau"] = screen.slice(4).split("/");
     const serveur = state.machines.find((m) => m.id === id);
     body = serveur ? (
-      <EnvView serveur={serveur} machines={state.machines} sessions={sessions} tab={tab as EnvTab} onCreated={onCreated} />
+      <EnvView
+        serveur={serveur}
+        machines={state.machines}
+        sessions={sessions}
+        tab={tab as EnvTab}
+        onCreated={onCreated}
+        etats={state.etats}
+        alertes={state.alertes}
+      />
     ) : (
       <p className="empty">Serveur introuvable.</p>
+    );
+  } else if (screen.startsWith("machine/")) {
+    const [id = "", , unite = ""] = screen.slice(8).split("/");
+    const m = state.machines.find((x) => x.id === id);
+    body = m ? (
+      <MachineView
+        key={id}
+        machine={m}
+        machines={state.machines}
+        sessions={sessions}
+        etat={state.etats[id]}
+        etats={state.etats}
+        alertes={state.alertes}
+        journal={state.journal}
+        unite={decodeURIComponent(unite)}
+        onCreated={onCreated}
+        onAlertes={refreshAlertes}
+      />
+    ) : (
+      <p className="empty">Machine introuvable.</p>
     );
   } else if (screen.startsWith("catalogue"))
     body = <CatalogueView machines={state.machines} tab={(screen.split("/")[1] as CatalogueTab | undefined) ?? "installe"} onCreated={onCreated} />;

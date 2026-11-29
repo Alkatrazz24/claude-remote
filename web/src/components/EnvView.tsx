@@ -1,11 +1,16 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
 import { machineType } from "../labels";
-import { ACTIVE, type Atelier, type AtelierGenre, type Machine, type Services, type Session } from "../types";
+import { ACTIVE, type Alerte, type Atelier, type AtelierGenre, type EtatMachine, type Machine, type Services, type Session } from "../types";
+import { BoutonsService } from "./Actions";
+import { LogicielsTab, ReseauTab, TableauTab } from "./ClusterTabs";
 import { useToast } from "./bits";
 
-export type EnvTab = "services" | "machines" | "atelier";
-const TABS: [EnvTab, string][] = [
+export type EnvTab = "tableau" | "reseau" | "logiciels" | "services" | "machines" | "atelier";
+export const ENV_TABS: [EnvTab, string][] = [
+  ["tableau", "Tableau de bord"],
+  ["reseau", "Réseau"],
+  ["logiciels", "Logiciels"],
   ["services", "Services et vérifications"],
   ["machines", "Machines"],
   ["atelier", "Agents, skills et documentation"],
@@ -17,10 +22,12 @@ interface Props {
   sessions: Session[];
   tab: EnvTab;
   onCreated: (s: Session) => void;
+  etats?: Record<string, EtatMachine>;
+  alertes?: Alerte[];
 }
 
 /** L'environnement d'un serveur : lui et ses nœuds, ce qui y tourne, et ce que Claude y trouve. */
-export function EnvView({ serveur, machines, sessions, tab, onCreated }: Props) {
+export function EnvView({ serveur, machines, sessions, tab, onCreated, etats = {}, alertes = [] }: Props) {
   const membres = [serveur, ...machines.filter((m) => m.parent_id === serveur.id)];
   const base = `#/env/${serveur.id}`;
   return (
@@ -43,12 +50,15 @@ export function EnvView({ serveur, machines, sessions, tab, onCreated }: Props) 
         </div>
       </div>
       <nav className="tabs" aria-label="Environnement">
-        {TABS.map(([t, label]) => (
+        {ENV_TABS.map(([t, label]) => (
           <a key={t} href={`${base}/${t}`} aria-current={tab === t ? "page" : undefined}>
             {label}
           </a>
         ))}
       </nav>
+      {tab === "tableau" && <TableauTab membres={membres} etats={etats} alertes={alertes} />}
+      {tab === "reseau" && <ReseauTab membres={membres} etats={etats} alertes={alertes} />}
+      {tab === "logiciels" && <LogicielsTab membres={membres} etats={etats} alertes={alertes} />}
       {tab === "services" && <ServicesTab membres={membres} />}
       {tab === "machines" && <MachinesTab membres={membres} sessions={sessions} />}
       {tab === "atelier" && <AtelierTab membres={membres} onCreated={onCreated} />}
@@ -152,6 +162,7 @@ function ServicesTab({ membres }: { membres: Machine[] }) {
                     <th>Service</th>
                     <th>État</th>
                     <th>Description</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
@@ -163,6 +174,9 @@ function ServicesTab({ membres }: { membres: Machine[] }) {
                         {s.detail ? ` (${s.detail})` : ""}
                       </td>
                       <td>{s.description}</td>
+                      <td>
+                        <BoutonsService machineId={m.id} nom={s.nom} actif={s.actif} />
+                      </td>
                     </tr>
                   ))}
                   {l.s.conteneurs.map((c) => (
@@ -171,6 +185,9 @@ function ServicesTab({ membres }: { membres: Machine[] }) {
                       <td>{c.statut}</td>
                       <td>
                         {c.moteur} · <span className="mono">{c.image}</span>
+                      </td>
+                      <td>
+                        <BoutonsService machineId={m.id} nom={c.nom} actif={c.statut} conteneur />
                       </td>
                     </tr>
                   ))}
@@ -201,7 +218,9 @@ function MachinesTab({ membres, sessions }: { membres: Machine[]; sessions: Sess
         <tbody>
           {membres.map((m) => (
             <tr key={m.id}>
-              <td className="mono">{m.name}</td>
+              <td className="mono">
+                <a href={`#/machine/${m.id}`}>{m.name}</a>
+              </td>
               <td>{machineType(m)}</td>
               <td className="mono">{m.ssh_target ?? "local"}</td>
               <td>{sessions.filter((s) => s.machine_id === m.id && ACTIVE.has(s.status)).length}</td>
